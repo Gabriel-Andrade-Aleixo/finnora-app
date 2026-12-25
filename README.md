@@ -1,3 +1,31 @@
-# Finnora
+# Finnora ❄
+Aplicativo financeiro pessoal em Flutter, para Android e Web. Versão inicial: cadastro/login, contas, categorias, receitas e despesas, dashboard, extrato, edição/exclusão de lançamentos e sincronização local.
+ 
+## Tecnologias
+- Flutter 3.50.4 / Dart 3.14; dependências fixadas no lockfile.
+- Supabase Auth + Postgres, com RLS por proprietário e chaves estrangeiras por usuário.
+- Cache local por usuário em Flutter Secure Storage; fila persistente com UUIDs e reenvio idempotente.
 
-Aplicativo pessoal de finanças em Flutter, com Supabase para autenticação e dados. Primeira versão em desenvolvimento.
+## Como rodar
+Instale Flutter 3.50.4 e Android Studio para o Android. Copie os valores públicos do projeto Supabase (URL + chave publishable, **nunca** service_role).
+```bash
+flutter pub get --enforce-lockfile
+flutter run -d chrome --dart-define=SUPABASE_URL=https://ynvozhtgvuvghhpxhcls.supabase.co --dart-define=SUPABASE_PUBLISHABLE_KEY=SUA_CHAVE_PUBLICA
+flutter test
+```
+Sem essas variáveis, o modo demonstração permite explorar a interface com dados fictícios sem acessar o banco. Para Android, selecione seu dispositivo com `flutter devices`; para gerar APK de desenvolvimento, use `flutter build apk --debug` com as mesmas variáveis. Para publicar uma release, configure sua própria assinatura Android fora do Git.
+
+## Funcionamento offline
+Após a primeira autenticação online, cada alteração é salva primeiro na cópia local criptografada. Um check indica pendência; dois checks indicam confirmação do banco. O app tenta enviar a fila em ordem ao abrir, após uma alteração, ao retornar ao primeiro plano e a cada 20 segundos enquanto aberto. Também existe botão de sincronizar. Alterações feitas diretamente no Supabase aparecem após a atualização. A fila e a cópia local são separadas por usuário; sair da conta é bloqueado enquanto houver alterações pendentes.
+ 
+A Web é uma versão de prévia: a cópia local usa WebCrypto em HTTPS, e o primeiro carregamento da página exige conexão. Não é projetada para uso em navegadores compartilhados. A sincronização não executa continuamente com a app fechada. Conflitos em um mesmo registro entre dispositivos seguem a última alteração confirmada; o UUID impede criar lançamentos duplicados ao reenviar. Não apague os dados do aplicativo enquanto houver pendências.
+
+## Banco de dados
+A migração inicial em `supabase/migrations` reproduz as três tabelas do projeto Finnora existente. Não aplique novamente no projeto já configurado. A integração usa `kind` (income/expense), `amount` decimal, `description`, `occurred_on`, `account_id`, `category_id` e `user_id`. Nunca escreva uma transação sem validar o proprietário da conta e da categoria. A fila usa um ID UUID estável por registro.
+
+## Prévia na Vercel
+Configure as variáveis públicas `SUPABASE_URL` e `SUPABASE_PUBLISHABLE_KEY` no projeto Vercel. O script `scripts/build-web.sh` instala uma versão fixa do Flutter e gera `build/web`. A implantação é independente do APK.
+ 
+## Referências de produto
+- Actual Budget: visão geral das contas, extrato e relatórios de receitas e despesas (https://actualbudget.org/docs/reports/).
+- A indicação de envio local/confirmado é inspirada no feedback de mensagens, adaptado à sincronização financeira.

@@ -1,0 +1,283 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
+import 'models.dart';
+import 'repository.dart';
+
+/// The per-user encrypted cache and outbox are written together before changes
+/// are displayed. UUIDs make retries idempotent after a lost network response.
+abstract interface class LedgerCache {
+  Future<String?> read();
+  Future<void> write(String data);
+  Future<void> clear();
+}
+
+class SecureLedgerCache implements LedgerCache {
+  final FlutterSecureStorage storage;
+  final String key;
+  SecureLedgerCache(String userId, {FlutterSecureStorage? storage})
+    : key = 'finnora.ledger.v1.$userId',
+      storage = storage ?? const FlutterSecureStorage();
+  @override
+  Future<String?> read() => storage.read(key: key);
+  @override
+  Future<void> write(String data) => storage.write(key: key, value: data);
+  @override
+  Future<void> clear() => storage.delete(key: key);
+}
+
+abstract interface class LedgerRemote {
+  Future<LedgerSnapshot> load();
+  Future<void> apply(OutboxChange change);
+}
+
+class SupabaseLedgerRemote implements LedgerRemote {
+  final SupabaseClient client;
+  final String userId;
+  SupabaseLedgerRemote(this.client, this.userId);
+  void _checkUser() {
+    if (client.auth.currentUser?.id != userId) {
+      throw StateError('Sessão alterada.');
+    }
+  }
+
+  @override
+  Future<LedgerSnapshot> load() async {
+    _checkUser();
+    final result = await SupabaseFinanceRepository(
+      client,
+      userId: userId,
+    ).load();
+    _checkUser();
+    return result;
+  }
+
+  @override
+  Future<void> apply(OutboxChange change) async {
+    _checkUser();
+    if (change.remove) {
+      await client
+          .from(change.table)
+          .delete()
+          .eq('id', change.id)
+          .eq('user_id', userId);
+    } else {
+      final row = await client
+          .from(change.table)
+          .upsert({
+            ...change.values,
+            'id': change.id,
+            'user_id': userId,
+          }, onConflict: 'id')
+          .select('id')
+          .single();
+      if (row['id'] != change.id) throw StateError('Confirmação inválida.');
+    }
+    _checkUser();
+  }
+}
+
+class OutboxChange {
+  final String table, id;
+  final Map<String, dynamic> values;
+  final bool remove;
+  const OutboxChange(this.table, this.id, this.values, {this.remove = false});
+  factory OutboxChange.fromJson(Map<String, dynamic> row) => OutboxChange(
+    row['table'] as String,
+    row['id'] as String,
+    Map<String, dynamic>.from(row['values'] as Map),
+    remove: row['remove'] as bool,
+  );
+  Map<String, dynamic> toJson() => {
+    'table': table,
+    'id': id,
+    'values': values,
+    'remove': remove,
+  };
+}
+
+class OfflineState {
+  final Map<String, List<Map<String, dynamic>>> rows;
+  final List<OutboxChange> outbox;
+  const OfflineState(this.rows, this.outbox);
+  factory OfflineState.empty() => const OfflineState({
+    'accounts': [],
+    'categories': [],
+    'transactions': [],
+  }, []);
+  factory OfflineState.fromJson(String data) {
+    final map = jsonDecode(data) as Map<String, dynamic>;
+    return OfflineState(
+      (map['rows'] as Map).map(
+        (k, v) => MapEntry(
+          k as String,
+          (v as List).map((r) => Map<String, dynamic>.from(r as Map)).toList(),
+        ),
+      ),
+      (map['outbox'] as List)
+          .map(
+            (v) => OutboxChange.fromJson(Map<String, dynamic>.from(v as Map)),
+          )
+          .toList(),
+    );
+  }
+  String encode() => jsonEncode({
+    'rows': rows,
+    'outbox': outbox.map((op) => op.toJson()).toList(),
+  });
+  LedgerSnapshot get snapshot => LedgerSnapshot(
+    accounts: rows['accounts']!.map(Account.fromJson).toList()
+      ..sort((a, b) => a.name.compareTo(b.name)),
+    categories: rows['categories']!.map(FinanceCategory.fromJson).toList()
+      ..sort((a, b) => a.name.compareTo(b.name)),
+    entries: rows['transactions']!.map(LedgerEntry.fromJson).toList()
+      ..sort((a, b) => b.date.compareTo(a.date)),
+  );
+  OfflineState applyLocal(OutboxChange op) {
+    final copy = rows.map(
+      (k, v) => MapEntry(k, List<Map<String, dynamic>>.of(v)),
+    );
+    copy[op.table]!.removeWhere((row) => row['id'] == op.id);
+    if (!op.remove) copy[op.table]!.add({...op.values, 'id': op.id});
+    return OfflineState(copy, [...outbox, op]);
+  }
+
+  factory OfflineState.fromRemote(LedgerSnapshot s) => OfflineState({
+    'accounts': s.accounts
+        .map(
+          (a) => {
+            'id': a.id,
+            'name': a.name,
+            'opening_balance': centsToDb(a.openingCents),
+          },
+        )
+        .toList(),
+    'categories': s.categories
+        .map((c) => {'id': c.id, 'name': c.name})
+        .toList(),
+    'transactions': s.entries.map((e) => {'id': e.id, ...e.toJson()}).toList(),
+  }, []);
+}
+
+class OfflineFinanceRepository implements FinanceRepository {
+  final LedgerCache cache;
+  final LedgerRemote remote;
+  OfflineState _state = OfflineState.empty();
+  bool _initialized = false;
+  bool syncFailed = false;
+  bool syncing = false;
+  Future<void> _tail = Future.value();
+  Future<LedgerSnapshot>? _flight;
+  int _generation = 0;
+  OfflineFinanceRepository({required this.cache, required this.remote});
+  int get pendingCount => _state.outbox.length;
+  bool isPending(String id) => _state.outbox.any((c) => c.id == id);
+  LedgerSnapshot get snapshot => _state.snapshot;
+
+  Future<T> _serialize<T>(Future<T> Function() action) {
+    final result = _tail.then((_) => action());
+    _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
+
+  Future<void> _initialize() async {
+    if (_initialized) return;
+    final data = await cache.read();
+    if (data != null) _state = OfflineState.fromJson(data);
+    _initialized = true;
+  }
+
+  Future<void> _persist(OfflineState next) async {
+    await cache.write(next.encode());
+    _state = next;
+  }
+
+  @override
+  Future<LedgerSnapshot> load() => _serialize(() async {
+    await _initialize();
+    return snapshot;
+  });
+  Future<void> _enqueue(OutboxChange op) => _serialize(() async {
+    await _initialize();
+    await _persist(_state.applyLocal(op));
+  });
+  @override
+  Future<void> createAccount(String name, int openingCents) => _enqueue(
+    OutboxChange('accounts', const Uuid().v4(), {
+      'name': name.trim(),
+      'opening_balance': centsToDb(openingCents),
+    }),
+  );
+  @override
+  Future<void> createCategory(String name) => _enqueue(
+    OutboxChange('categories', const Uuid().v4(), {'name': name.trim()}),
+  );
+  @override
+  Future<void> saveEntry(LedgerEntry entry) => _enqueue(
+    OutboxChange(
+      'transactions',
+      entry.id.isEmpty ? const Uuid().v4() : entry.id,
+      entry.toJson(),
+    ),
+  );
+  @override
+  Future<void> deleteEntry(String id) =>
+      _enqueue(OutboxChange('transactions', id, {}, remove: true));
+  Future<LedgerSnapshot> sync() {
+    return _flight ??= _syncOnce().whenComplete(() => _flight = null);
+  }
+
+  Future<LedgerSnapshot> _syncOnce() async {
+    await _serialize(_initialize);
+    final generation = _generation;
+    syncing = true;
+    try {
+      // Network waits do not hold the local-storage lock. Save locally even
+      // while a remote request is stalled, preserving the entire outbox.
+      while (generation == _generation) {
+        final op = await _serialize(
+          () async => _state.outbox.isEmpty ? null : _state.outbox.first,
+        );
+        if (op == null) break;
+        await remote.apply(op).timeout(const Duration(seconds: 12));
+        await _serialize(() async {
+          if (generation != _generation) return;
+          if (_state.outbox.isNotEmpty && identical(_state.outbox.first, op)) {
+            await _persist(
+              OfflineState(_state.rows, _state.outbox.skip(1).toList()),
+            );
+          }
+        });
+      }
+      if (generation == _generation) {
+        final latest = await remote.load().timeout(const Duration(seconds: 15));
+        await _serialize(() async {
+          if (generation != _generation) return;
+          // Preserve edits saved while the fetch was in flight.
+          var next = OfflineState.fromRemote(latest);
+          for (final op in _state.outbox) {
+            next = next.applyLocal(op);
+          }
+          await _persist(next);
+        });
+      }
+      syncFailed = false;
+    } catch (_) {
+      syncFailed = true;
+    } finally {
+      syncing = false;
+    }
+    return snapshot;
+  }
+
+  Future<void> clearCache() => _serialize(() async {
+    await _initialize();
+    if (pendingCount > 0) throw StateError('Há movimentações pendentes.');
+    _generation++;
+    await cache.clear();
+    _state = OfflineState.empty();
+    _initialized = false;
+  });
+}
