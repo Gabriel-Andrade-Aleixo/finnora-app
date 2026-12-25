@@ -117,3 +117,43 @@ class LedgerSnapshot {
   String categoryName(String? id) =>
       categories.where((c) => c.id == id).firstOrNull?.name ?? 'Sem categoria';
 }
+
+String normalizeSearch(String input) {
+  const accented = 'áàâãäéèêëíìîïóòôõöúùûüç';
+  const simple = 'aaaaaeeeeiiiiooooouuuuc';
+  var result = input.toLowerCase().trim();
+  for (var i = 0; i < accented.length; i++) {
+    result = result.replaceAll(accented[i], simple[i]);
+  }
+  return result;
+}
+
+List<LedgerEntry> filterEntries(
+  LedgerSnapshot d,
+  DateTime month, {
+  EntryKind? kind,
+  String? account,
+  String? category,
+  String query = '',
+  bool oldestFirst = false,
+}) {
+  final q = normalizeSearch(query);
+  final result = d.monthEntries(month).where((e) {
+    if (kind != null && e.kind != kind) return false;
+    if (account != null && e.accountId != account) return false;
+    if (category == '__uncategorized__' && e.categoryId != null) return false;
+    if (category != null &&
+        category != '__uncategorized__' &&
+        e.categoryId != category) {
+      return false;
+    }
+    return normalizeSearch(
+      '${e.description} ${d.accountName(e.accountId)} ${d.categoryName(e.categoryId)}',
+    ).contains(q);
+  }).toList();
+  result.sort((a, b) {
+    final c = oldestFirst ? a.date.compareTo(b.date) : b.date.compareTo(a.date);
+    return c != 0 ? c : a.id.compareTo(b.id);
+  });
+  return result;
+}

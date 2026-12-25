@@ -441,6 +441,11 @@ class _LedgerScreenState extends State<LedgerScreen>
   int page = 0;
   DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
   EntryKind? filter;
+  String? accountFilter, categoryFilter;
+  final searchController = TextEditingController();
+  bool oldestFirst = false;
+  int visibleCount = 50;
+
   bool _syncing = false;
   Timer? timer;
   OfflineFinanceRepository? get offline =>
@@ -466,6 +471,7 @@ class _LedgerScreenState extends State<LedgerScreen>
   @override
   void dispose() {
     timer?.cancel();
+    searchController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -561,23 +567,43 @@ class _LedgerScreenState extends State<LedgerScreen>
     }
   }
 
-  Future<void> _account() async {
+  Future<void> _account([Account? existing]) async {
     final result = await showDialog<(String, int)>(
       context: context,
-      builder: (_) => const NameDialog(account: true),
+      builder: (_) => NameDialog(
+        account: true,
+        initialName: existing?.name,
+        initialBalance: existing?.openingCents ?? 0,
+      ),
     );
     if (result != null) {
-      await _change(() => widget.repo.createAccount(result.$1, result.$2));
+      if (existing == null) {
+        await _change(() => widget.repo.createAccount(result.$1, result.$2));
+      } else {
+        await _change(
+          () => widget.repo.updateAccount(
+            Account(existing.id, result.$1, result.$2),
+          ),
+        );
+      }
     }
   }
 
-  Future<void> _category() async {
+  Future<void> _category([FinanceCategory? existing]) async {
     final result = await showDialog<(String, int)>(
       context: context,
-      builder: (_) => const NameDialog(account: false),
+      builder: (_) => NameDialog(account: false, initialName: existing?.name),
     );
     if (result != null) {
-      await _change(() => widget.repo.createCategory(result.$1));
+      if (existing == null) {
+        await _change(() => widget.repo.createCategory(result.$1));
+      } else {
+        await _change(
+          () => widget.repo.updateCategory(
+            FinanceCategory(existing.id, result.$1),
+          ),
+        );
+      }
     }
   }
 
@@ -621,8 +647,10 @@ class _LedgerScreenState extends State<LedgerScreen>
     if (confirmed == true) await _change(() => widget.repo.deleteEntry(e.id));
   }
 
-  void _moveMonth(int delta) =>
-      setState(() => month = DateTime(month.year, month.month + delta));
+  void _moveMonth(int delta) => setState(() {
+    month = DateTime(month.year, month.month + delta);
+    visibleCount = 50;
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -742,12 +770,18 @@ class _LedgerScreenState extends State<LedgerScreen>
         : offline?.syncFailed == true
         ? (
             Icons.cloud_off_outlined,
-            'Offline • mostrando a cópia local',
+            'Sincronização indisponível • cópia local',
             Colors.amberAccent,
           )
         : _syncing
         ? (Icons.sync, 'Atualizando com o Supabase', muted)
-        : (Icons.done_all, 'Dados sincronizados', mint);
+        : (
+            Icons.done_all,
+            offline?.lastSyncedAt == null
+                ? 'Cópia local pronta'
+                : 'Sincronizado às ${DateFormat('HH:mm').format(offline!.lastSyncedAt!)}',
+            mint,
+          );
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(12),
@@ -759,9 +793,19 @@ class _LedgerScreenState extends State<LedgerScreen>
           Icon(icon, size: 18, color: color),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(label, style: TextStyle(color: color, fontSize: 13)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(color: color, fontSize: 13)),
+                if (!widget.demo && offline?.syncIssue != null)
+                  Text(
+                    offline!.syncIssue!,
+                    style: const TextStyle(color: muted, fontSize: 11),
+                  ),
+              ],
+            ),
           ),
-          if (!widget.demo && pending > 0)
+          if (!widget.demo && (pending > 0 || offline?.syncFailed == true))
             TextButton(
               onPressed: _syncing ? null : _sync,
               child: const Text('Tentar'),
@@ -985,10 +1029,24 @@ class _LedgerScreenState extends State<LedgerScreen>
     ],
   );
   List<Widget> _history(LedgerSnapshot d) {
-    final list = d
-        .monthEntries(month)
-        .where((e) => filter == null || e.kind == filter)
-        .toList();
+    final account = d.accounts.any((a) => a.id == accountFilter)
+        ? accountFilter
+        : null;
+    final category =
+        categoryFilter == '__uncategorized__' ||
+            d.categories.any((c) => c.id == categoryFilter)
+        ? categoryFilter
+        : null;
+    final list = filterEntries(
+      d,
+      month,
+      kind: filter,
+      account: account,
+      category: category,
+      query: searchController.text,
+      oldestFirst: oldestFirst,
+    );
+    final total = list.fold<int>(0, (sum, e) => sum + e.signedCents);
     return [
       const Text(
         'Extrato',
@@ -997,29 +1055,139 @@ class _LedgerScreenState extends State<LedgerScreen>
       const SizedBox(height: 8),
       _monthSelector(),
       const SizedBox(height: 8),
+      TextField(
+        controller: searchController,
+        decoration: InputDecoration(
+          labelText: 'Buscar movimentações',
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: searchController.text.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: 'Limpar busca',
+                  onPressed: () => setState(() {
+                    searchController.clear();
+                    visibleCount = 50;
+                  }),
+                  icon: const Icon(Icons.close),
+                ),
+        ),
+        onChanged: (_) => setState(() => visibleCount = 50),
+      ),
+      const SizedBox(height: 12),
       Wrap(
         spacing: 8,
         children: [
           ChoiceChip(
             label: const Text('Todos'),
             selected: filter == null,
-            onSelected: (_) => setState(() => filter = null),
+            onSelected: (_) => setState(() {
+              filter = null;
+              visibleCount = 50;
+            }),
           ),
           ...EntryKind.values.map(
             (k) => ChoiceChip(
               label: Text('${k.label}s'),
               selected: filter == k,
-              onSelected: (_) => setState(() => filter = k),
+              onSelected: (_) => setState(() {
+                filter = k;
+                visibleCount = 50;
+              }),
             ),
           ),
         ],
       ),
-      const SizedBox(height: 14),
-      Text(
-        '${list.length} movimentação(ões)',
-        style: const TextStyle(color: muted),
+      const SizedBox(height: 12),
+      DropdownButtonFormField<String>(
+        key: ValueKey('account-${account ?? ""}'),
+        initialValue: account ?? '',
+        isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Filtrar por conta'),
+        items: [
+          const DropdownMenuItem(value: '', child: Text('Todas as contas')),
+          ...d.accounts.map(
+            (a) => DropdownMenuItem(
+              value: a.id,
+              child: Text(a.name, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+        ],
+        onChanged: (v) => setState(() {
+          accountFilter = v == '' ? null : v;
+          visibleCount = 50;
+        }),
       ),
       const SizedBox(height: 8),
+      DropdownButtonFormField<String>(
+        key: ValueKey('category-${category ?? ""}'),
+        initialValue: category ?? '',
+        isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Filtrar por categoria'),
+        items: [
+          const DropdownMenuItem(value: '', child: Text('Todas as categorias')),
+          const DropdownMenuItem(
+            value: '__uncategorized__',
+            child: Text('Sem categoria'),
+          ),
+          ...d.categories.map(
+            (c) => DropdownMenuItem(
+              value: c.id,
+              child: Text(c.name, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+        ],
+        onChanged: (v) => setState(() {
+          categoryFilter = v == '' ? null : v;
+          visibleCount = 50;
+        }),
+      ),
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              '${list.length} movimentação(ões)',
+              style: const TextStyle(color: muted),
+            ),
+          ),
+          IconButton(
+            tooltip: oldestFirst
+                ? 'Mais recentes primeiro'
+                : 'Mais antigas primeiro',
+            onPressed: () => setState(() => oldestFirst = !oldestFirst),
+            icon: Icon(oldestFirst ? Icons.arrow_upward : Icons.arrow_downward),
+          ),
+          TextButton(
+            onPressed: () => setState(() {
+              searchController.clear();
+              filter = null;
+              accountFilter = null;
+              categoryFilter = null;
+              oldestFirst = false;
+              visibleCount = 50;
+            }),
+            child: const Text('Limpar filtros'),
+          ),
+        ],
+      ),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              const Expanded(child: Text('Total filtrado')),
+              Text(
+                money(total),
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: total >= 0 ? mint : negative,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
       if (list.isEmpty)
         const Card(
           child: Padding(
@@ -1028,7 +1196,12 @@ class _LedgerScreenState extends State<LedgerScreen>
           ),
         )
       else
-        ...list.map((e) => _entryTile(d, e)),
+        ...list.take(visibleCount).map((e) => _entryTile(d, e)),
+      if (list.length > visibleCount)
+        OutlinedButton(
+          onPressed: () => setState(() => visibleCount += 50),
+          child: Text('Mostrar mais (${list.length - visibleCount} restantes)'),
+        ),
     ];
   }
 
@@ -1118,6 +1291,11 @@ class _LedgerScreenState extends State<LedgerScreen>
       'Contas e categorias',
       style: TextStyle(fontSize: 29, fontWeight: FontWeight.w800),
     ),
+    const SizedBox(height: 6),
+    const Text(
+      'Toque em uma conta ou categoria para editar.',
+      style: TextStyle(color: muted),
+    ),
     const SizedBox(height: 16),
     Row(
       children: [
@@ -1128,7 +1306,7 @@ class _LedgerScreenState extends State<LedgerScreen>
           ),
         ),
         TextButton.icon(
-          onPressed: _account,
+          onPressed: () => _account(),
           icon: const Icon(Icons.add),
           label: const Text('Criar conta'),
         ),
@@ -1151,6 +1329,7 @@ class _LedgerScreenState extends State<LedgerScreen>
                 Icons.account_balance_wallet_outlined,
                 color: mint,
               ),
+              onTap: () => _account(a),
               title: Text(a.name),
               subtitle: Text(
                 'Saldo inicial: ${money(a.openingCents)}',
@@ -1174,7 +1353,7 @@ class _LedgerScreenState extends State<LedgerScreen>
           ),
         ),
         TextButton.icon(
-          onPressed: _category,
+          onPressed: () => _category(),
           icon: const Icon(Icons.add),
           label: const Text('Nova categoria'),
         ),
@@ -1191,9 +1370,10 @@ class _LedgerScreenState extends State<LedgerScreen>
         runSpacing: 8,
         children: d.categories
             .map(
-              (c) => Chip(
+              (c) => ActionChip(
+                onPressed: () => _category(c),
                 label: Text(c.name),
-                avatar: const Icon(Icons.label_outline, size: 17),
+                avatar: const Icon(Icons.edit_outlined, size: 17),
               ),
             )
             .toList(),
@@ -1203,15 +1383,30 @@ class _LedgerScreenState extends State<LedgerScreen>
 
 class NameDialog extends StatefulWidget {
   final bool account;
-  const NameDialog({super.key, required this.account});
+  final String? initialName;
+  final int initialBalance;
+  const NameDialog({
+    super.key,
+    required this.account,
+    this.initialName,
+    this.initialBalance = 0,
+  });
   @override
   State<NameDialog> createState() => _NameDialogState();
 }
 
 class _NameDialogState extends State<NameDialog> {
-  final name = TextEditingController(),
-      opening = TextEditingController(text: '0,00'),
-      form = GlobalKey<FormState>();
+  late final TextEditingController name, opening;
+  final form = GlobalKey<FormState>();
+  @override
+  void initState() {
+    super.initState();
+    name = TextEditingController(text: widget.initialName ?? '');
+    opening = TextEditingController(
+      text: centsToDb(widget.initialBalance).replaceAll('.', ','),
+    );
+  }
+
   @override
   void dispose() {
     name.dispose();
@@ -1221,7 +1416,11 @@ class _NameDialogState extends State<NameDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.account ? 'Nova conta' : 'Nova categoria'),
+    title: Text(
+      widget.initialName == null
+          ? (widget.account ? 'Nova conta' : 'Nova categoria')
+          : (widget.account ? 'Editar conta' : 'Editar categoria'),
+    ),
     content: Form(
       key: form,
       child: SingleChildScrollView(

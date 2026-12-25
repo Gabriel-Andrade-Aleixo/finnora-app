@@ -5,6 +5,8 @@ abstract interface class FinanceRepository {
   Future<LedgerSnapshot> load();
   Future<void> createAccount(String name, int openingCents);
   Future<void> createCategory(String name);
+  Future<void> updateAccount(Account account);
+  Future<void> updateCategory(FinanceCategory category);
   Future<void> saveEntry(LedgerEntry entry);
   Future<void> deleteEntry(String id);
 }
@@ -62,6 +64,26 @@ class SupabaseFinanceRepository implements FinanceRepository {
   @override
   Future<void> createCategory(String name) async {
     await client.from('categories').insert({'name': name.trim()});
+  }
+
+  @override
+  Future<void> updateAccount(Account a) async {
+    await client
+        .from('accounts')
+        .update({'name': a.name, 'opening_balance': centsToDb(a.openingCents)})
+        .eq('id', a.id)
+        .select()
+        .single();
+  }
+
+  @override
+  Future<void> updateCategory(FinanceCategory c) async {
+    await client
+        .from('categories')
+        .update({'name': c.name})
+        .eq('id', c.id)
+        .select()
+        .single();
   }
 
   @override
@@ -141,6 +163,20 @@ class DemoRepository implements FinanceRepository {
   @override
   Future<void> createCategory(String name) async =>
       _categories.add(FinanceCategory('${_serial++}', name));
+  @override
+  Future<void> updateAccount(Account a) async {
+    final index = _accounts.indexWhere((v) => v.id == a.id);
+    if (index < 0) throw StateError('Conta inexistente.');
+    _accounts[index] = a;
+  }
+
+  @override
+  Future<void> updateCategory(FinanceCategory c) async {
+    final index = _categories.indexWhere((v) => v.id == c.id);
+    if (index < 0) throw StateError('Categoria inexistente.');
+    _categories[index] = c;
+  }
+
   @override
   Future<void> saveEntry(LedgerEntry e) async {
     final id = e.id.isEmpty ? '${_serial++}' : e.id;

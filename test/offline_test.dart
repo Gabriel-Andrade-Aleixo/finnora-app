@@ -126,6 +126,58 @@ void main() {
     await repo.sync();
     expect(repo.pendingCount, 0);
   });
+  test(
+    'rename account and category offline preserves linked entries',
+    () async {
+      final remote = FakeRemote(),
+          repo = OfflineFinanceRepository(cache: MemoryCache(), remote: remote);
+      await repo.load();
+      await repo.createAccount('Banco', 100);
+      await repo.createCategory('Alimento');
+      final account = repo.snapshot.accounts.single;
+      final category = repo.snapshot.categories.single;
+      await repo.saveEntry(
+        LedgerEntry(
+          id: '',
+          accountId: account.id,
+          categoryId: category.id,
+          description: 'Café',
+          kind: EntryKind.expense,
+          cents: 20,
+          date: DateTime(2026, 12, 25),
+        ),
+      );
+      await repo.updateAccount(Account(account.id, 'Banco principal', 100));
+      await repo.updateCategory(FinanceCategory(category.id, 'Alimentação'));
+      expect(repo.snapshot.balance, 80);
+      expect(
+        filterEntries(repo.snapshot, DateTime(2026, 12), query: 'cafe').length,
+        1,
+      );
+      expect(
+        filterEntries(
+          repo.snapshot,
+          DateTime(2026, 12),
+          query: 'alimentacao',
+          account: account.id,
+        ).length,
+        1,
+      );
+      expect(
+        filterEntries(
+          repo.snapshot,
+          DateTime(2026, 12),
+          kind: EntryKind.income,
+        ),
+        isEmpty,
+      );
+      remote.online = true;
+      await repo.sync();
+      expect(repo.pendingCount, 0);
+      expect(repo.snapshot.accountName(account.id), 'Banco principal');
+      expect(repo.snapshot.categoryName(category.id), 'Alimentação');
+    },
+  );
   test('demo data is independent from actual database', () async {
     final demo = DemoRepository();
     final before = await demo.load();

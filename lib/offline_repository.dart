@@ -167,6 +167,8 @@ class OfflineFinanceRepository implements FinanceRepository {
   OfflineState _state = OfflineState.empty();
   bool _initialized = false;
   bool syncFailed = false;
+  String? syncIssue;
+  DateTime? lastSyncedAt;
   bool syncing = false;
   Future<void> _tail = Future.value();
   Future<LedgerSnapshot>? _flight;
@@ -214,6 +216,16 @@ class OfflineFinanceRepository implements FinanceRepository {
   Future<void> createCategory(String name) => _enqueue(
     OutboxChange('categories', const Uuid().v4(), {'name': name.trim()}),
   );
+  @override
+  Future<void> updateAccount(Account a) => _enqueue(
+    OutboxChange('accounts', a.id, {
+      'name': a.name,
+      'opening_balance': centsToDb(a.openingCents),
+    }),
+  );
+  @override
+  Future<void> updateCategory(FinanceCategory c) =>
+      _enqueue(OutboxChange('categories', c.id, {'name': c.name}));
   @override
   Future<void> saveEntry(LedgerEntry entry) => _enqueue(
     OutboxChange(
@@ -264,8 +276,19 @@ class OfflineFinanceRepository implements FinanceRepository {
         });
       }
       syncFailed = false;
+      syncIssue = null;
+      lastSyncedAt = DateTime.now();
+    } on AuthException {
+      syncFailed = true;
+      syncIssue =
+          "Sessão não confirmada. Reconecte e tente novamente; pendências preservadas.";
+    } on PostgrestException {
+      syncFailed = true;
+      syncIssue =
+          "O servidor não confirmou uma alteração. Seus dados locais foram mantidos.";
     } catch (_) {
       syncFailed = true;
+      syncIssue = "Sem conexão confirmada. Dados locais mantidos.";
     } finally {
       syncing = false;
     }

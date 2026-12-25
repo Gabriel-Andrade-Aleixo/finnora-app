@@ -29,3 +29,6 @@ Configure as variáveis públicas `SUPABASE_URL` e `SUPABASE_PUBLISHABLE_KEY` no
 ## Referências de produto
 - Actual Budget: visão geral das contas, extrato e relatórios de receitas e despesas (https://actualbudget.org/docs/reports/).
 - A indicação de envio local/confirmado é inspirada no feedback de mensagens, adaptado à sincronização financeira.
+
+### Versão 0.2
+Busca por descrição, conta e categoria (inclui busca sem acentos), filtros de tipo e mês, ordenação e carregamento progressivo do extrato. Contas e categorias podem ser renomeadas; o saldo inicial pode ser corrigido sem apagar o histórico. A sincronização indica a hora da última confirmação e distingue falhas de sessão/servidor. Todos os lançamentos continuam usando IDs estáveis e fila persistente.
