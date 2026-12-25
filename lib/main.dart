@@ -13,6 +13,7 @@ const bg = Color(0xff0b1523);
 const panel = Color(0xff142337);
 const muted = Color(0xffa6b6c8);
 const negative = Color(0xffffa4ae);
+const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: 'dev');
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -125,6 +126,7 @@ class _SessionGateState extends State<SessionGate> {
           : OfflineFinanceRepository(
               cache: SecureLedgerCache(id),
               remote: SupabaseLedgerRemote(client!, id),
+              ownerKey: id,
             );
     }
   }
@@ -407,7 +409,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 const SizedBox(height: 14),
                 const Center(
                   child: Text(
-                    '🔒  Dados privados, separados por conta',
+                    '🔒  Dados privados, separados por conta • v$appVersion',
                     style: TextStyle(color: muted, fontSize: 12),
                   ),
                 ),
@@ -702,6 +704,11 @@ class _LedgerScreenState extends State<LedgerScreen>
             selectedIcon: Icon(Icons.wallet),
             label: 'Contas',
           ),
+          NavigationDestination(
+            icon: Icon(Icons.flag_outlined),
+            selectedIcon: Icon(Icons.flag),
+            label: 'Orçamento',
+          ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
@@ -750,6 +757,7 @@ class _LedgerScreenState extends State<LedgerScreen>
                             if (page == 0) ..._dashboard(d),
                             if (page == 1) ..._history(d),
                             if (page == 2) ..._accounts(d),
+                            if (page == 3) ..._budgets(d),
                           ],
                         ),
                       ),
@@ -814,6 +822,239 @@ class _LedgerScreenState extends State<LedgerScreen>
       ),
     );
   }
+
+  Future<void> _editBudget(LedgerSnapshot d, String? category) async {
+    final selectedMonth = month;
+    final current = d.budgetFor(selectedMonth, category);
+    final title = category == null
+        ? 'Orçamento total'
+        : d.categoryName(category);
+    final result = await showDialog<int>(
+      context: context,
+      builder: (_) => BudgetDialog(
+        title: title,
+        month: selectedMonth,
+        initialCents: current?.cents ?? 0,
+      ),
+    );
+    if (result != null) {
+      await _change(
+        () => widget.repo.setBudget(selectedMonth, category, result),
+      );
+    }
+  }
+
+  Widget _budgetCard(
+    LedgerSnapshot d,
+    String? category, {
+    bool dashboard = false,
+  }) {
+    final current = d.budgetFor(month, category);
+    final spent = d.budgetSpent(month, category);
+    final limit = current?.cents ?? 0;
+    final active = limit > 0;
+    final ratio = active ? spent / limit : 0.0;
+    final color = ratio > 1
+        ? negative
+        : ratio >= .8
+        ? Colors.amberAccent
+        : mint;
+    final label = category == null
+        ? 'Orçamento mensal'
+        : d.categoryName(category);
+    final pending =
+        current != null && (offline?.isPending(current.id) ?? false);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (pending)
+                  const Tooltip(
+                    message: 'Meta salva localmente',
+                    child: Icon(
+                      Icons.check,
+                      color: Colors.amberAccent,
+                      size: 18,
+                    ),
+                  ),
+                if (!widget.demo && current != null && !pending)
+                  const Tooltip(
+                    message: 'Meta confirmada no banco',
+                    child: Icon(Icons.done_all, color: mint, size: 18),
+                  ),
+                TextButton.icon(
+                  onPressed: () => dashboard
+                      ? setState(() => page = 3)
+                      : _editBudget(d, category),
+                  icon: Icon(
+                    dashboard ? Icons.chevron_right : Icons.edit_outlined,
+                    size: 18,
+                  ),
+                  label: Text(
+                    dashboard
+                        ? 'Planejar'
+                        : active
+                        ? 'Editar'
+                        : 'Definir',
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (active) ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Já gasto',
+                          style: TextStyle(color: muted, fontSize: 12),
+                        ),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            money(spent),
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.bold,
+                              color: color,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        const Text(
+                          'Limite',
+                          style: TextStyle(color: muted, fontSize: 12),
+                        ),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            money(limit),
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              LinearProgressIndicator(
+                value: ratio.clamp(0.0, 1.0).toDouble(),
+                color: color,
+                backgroundColor: const Color(0xff294157),
+                borderRadius: BorderRadius.circular(6),
+                minHeight: 9,
+              ),
+              const SizedBox(height: 9),
+              Text(
+                spent > limit
+                    ? 'Acima do limite: ${money(spent - limit)}'
+                    : spent == limit
+                    ? 'Limite atingido'
+                    : 'Disponível: ${money(limit - spent)}',
+                style: TextStyle(color: color, fontWeight: FontWeight.w600),
+              ),
+            ] else ...[
+              Text(
+                'Gasto acumulado: ${money(spent)}',
+                style: const TextStyle(color: muted),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Sem limite definido para este mês.',
+                style: TextStyle(color: muted, fontSize: 13),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _budgets(LedgerSnapshot d) => [
+    const Text(
+      'Orçamento',
+      style: TextStyle(
+        fontSize: 30,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -1,
+      ),
+    ),
+    const SizedBox(height: 6),
+    const Text(
+      'Defina seus próprios limites e acompanhe o quanto ainda pode gastar.',
+      style: TextStyle(color: muted),
+    ),
+    const SizedBox(height: 12),
+    _monthSelector(),
+    const SizedBox(height: 8),
+    _budgetCard(d, null),
+    const SizedBox(height: 22),
+    const Text(
+      'Metas por categoria',
+      style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+    ),
+    const SizedBox(height: 6),
+    const Text(
+      'Os limites por categoria são independentes do orçamento total.',
+      style: TextStyle(color: muted, fontSize: 13),
+    ),
+    const SizedBox(height: 12),
+    if (d.categories.isEmpty)
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Crie categorias para estabelecer limites específicos.',
+              ),
+              TextButton(
+                onPressed: () => setState(() => page = 2),
+                child: const Text('Gerenciar categorias'),
+              ),
+            ],
+          ),
+        ),
+      )
+    else
+      ...d.categories.map(
+        (c) => Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: _budgetCard(d, c.id),
+        ),
+      ),
+  ];
 
   List<Widget> _dashboard(LedgerSnapshot d) {
     final income = d.monthly(month, EntryKind.income),
@@ -903,6 +1144,8 @@ class _LedgerScreenState extends State<LedgerScreen>
         ],
       ),
       const SizedBox(height: 18),
+      _budgetCard(d, null, dashboard: true),
+      const SizedBox(height: 20),
       _heading('Despesas por categoria', null),
       const SizedBox(height: 8),
       Card(
@@ -1656,6 +1899,93 @@ class _EntryDialogState extends State<EntryDialog> {
           }
         },
         child: const Text('Salvar lançamento'),
+      ),
+    ],
+  );
+}
+
+class BudgetDialog extends StatefulWidget {
+  final String title;
+  final DateTime month;
+  final int initialCents;
+  const BudgetDialog({
+    super.key,
+    required this.title,
+    required this.month,
+    required this.initialCents,
+  });
+  @override
+  State<BudgetDialog> createState() => _BudgetDialogState();
+}
+
+class _BudgetDialogState extends State<BudgetDialog> {
+  late final TextEditingController amount;
+  final form = GlobalKey<FormState>();
+  @override
+  void initState() {
+    super.initState();
+    amount = TextEditingController(
+      text: widget.initialCents > 0
+          ? centsToDb(widget.initialCents).replaceAll('.', ',')
+          : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    amount.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: Form(
+      key: form,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            DateFormat("MMMM 'de' yyyy", 'pt_BR').format(widget.month),
+            style: const TextStyle(color: muted),
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: amount,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'Limite (R\$)',
+              hintText: '0,00',
+            ),
+            validator: (v) {
+              final cents = parseMoney(v ?? '');
+              return cents == null || cents < 0
+                  ? 'Informe um valor entre zero e o limite desejado.'
+                  : null;
+            },
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'Use zero para desativar o limite. Nenhum lançamento será excluído.',
+            style: TextStyle(color: muted, fontSize: 12),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+      FilledButton(
+        onPressed: () {
+          if (form.currentState!.validate()) {
+            Navigator.pop(context, parseMoney(amount.text));
+          }
+        },
+        child: const Text('Salvar limite'),
       ),
     ],
   );

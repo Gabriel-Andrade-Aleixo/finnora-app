@@ -32,3 +32,6 @@ Configure as variáveis públicas `SUPABASE_URL` e `SUPABASE_PUBLISHABLE_KEY` no
 
 ### Versão 0.2
 Busca por descrição, conta e categoria (inclui busca sem acentos), filtros de tipo e mês, ordenação e carregamento progressivo do extrato. Contas e categorias podem ser renomeadas; o saldo inicial pode ser corrigido sem apagar o histórico. A sincronização indica a hora da última confirmação e distingue falhas de sessão/servidor. Todos os lançamentos continuam usando IDs estáveis e fila persistente.
+
+### Versão 0.3
+Planejamento mensal independente por mês e categoria. A nova tabela `monthly_budgets` tem RLS por proprietário, vínculo composto de categoria e uma única meta por mês/categoria; UUIDs determinísticos evitam duplicar metas de dois aparelhos. O dashboard e a aba Orçamento mostram gasto acumulado, limite, saldo disponível ou excedente, e atualizam os valores a partir dos lançamentos inclusive os locais pendentes. A meta de valor zero fica desativada, sem excluir movimentações. A migração aplicada ao Supabase está em `20261225203702_create_monthly_budgets.sql`. A cópia local de versões anteriores é migrada preservando a fila de sincronização.

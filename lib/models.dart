@@ -89,14 +89,41 @@ class LedgerEntry {
   };
 }
 
+/// Calendar-month spending ceiling. A zero amount disables the ceiling.
+class BudgetLimit {
+  final String id;
+  final DateTime month;
+  final String? categoryId;
+  final int cents;
+  const BudgetLimit({
+    required this.id,
+    required this.month,
+    this.categoryId,
+    required this.cents,
+  });
+  factory BudgetLimit.fromJson(Map<String, dynamic> json) => BudgetLimit(
+    id: json['id'] as String,
+    month: DateTime.parse(json['month'] as String),
+    categoryId: json['category_id'] as String?,
+    cents: centsFromDb(json['amount']),
+  );
+  Map<String, dynamic> toJson() => {
+    'month': dateKey(DateTime(month.year, month.month)),
+    'category_id': categoryId,
+    'amount': centsToDb(cents),
+  };
+}
+
 class LedgerSnapshot {
   final List<Account> accounts;
   final List<FinanceCategory> categories;
   final List<LedgerEntry> entries;
+  final List<BudgetLimit> budgets;
   const LedgerSnapshot({
     required this.accounts,
     required this.categories,
     required this.entries,
+    this.budgets = const [],
   });
   int get balance =>
       accounts.fold<int>(0, (v, a) => v + a.openingCents) +
@@ -112,6 +139,21 @@ class LedgerSnapshot {
   int monthly(DateTime month, EntryKind kind) => monthEntries(
     month,
   ).where((e) => e.kind == kind).fold<int>(0, (v, e) => v + e.cents);
+  BudgetLimit? budgetFor(DateTime month, String? categoryId) => budgets
+      .where(
+        (b) =>
+            b.month.year == month.year &&
+            b.month.month == month.month &&
+            b.categoryId == categoryId,
+      )
+      .firstOrNull;
+  int budgetSpent(DateTime month, String? categoryId) => monthEntries(month)
+      .where(
+        (e) =>
+            e.kind == EntryKind.expense &&
+            (categoryId == null || e.categoryId == categoryId),
+      )
+      .fold<int>(0, (sum, e) => sum + e.cents);
   String accountName(String id) =>
       accounts.where((a) => a.id == id).firstOrNull?.name ?? 'Conta';
   String categoryName(String? id) =>

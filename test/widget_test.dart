@@ -34,5 +34,18 @@ void main() {
     await tester.tap(find.text('Extrato'));
     await tester.pumpAndSettle();
     expect(find.text('Teste de combustível'), findsOneWidget);
+    await tester.tap(find.text('Orçamento'));
+    await tester.pumpAndSettle();
+    expect(find.text('Orçamento mensal'), findsOneWidget);
+    expect(find.text('Metas por categoria'), findsOneWidget);
+    final edit = find.text('Editar').first;
+    await tester.ensureVisible(edit);
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    expect(find.text('Salvar limite'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField).last, '100,00');
+    await tester.tap(find.text('Salvar limite'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Acima do limite'), findsOneWidget);
   });
 }

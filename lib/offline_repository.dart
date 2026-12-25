@@ -66,11 +66,12 @@ class SupabaseLedgerRemote implements LedgerRemote {
     } else {
       final row = await client
           .from(change.table)
-          .upsert({
-            ...change.values,
-            'id': change.id,
-            'user_id': userId,
-          }, onConflict: 'id')
+          .upsert(
+            {...change.values, 'id': change.id, 'user_id': userId},
+            onConflict: change.table == 'monthly_budgets'
+                ? 'user_id,month,category_id'
+                : 'id',
+          )
           .select('id')
           .single();
       if (row['id'] != change.id) throw StateError('Confirmação inválida.');
@@ -106,16 +107,20 @@ class OfflineState {
     'accounts': [],
     'categories': [],
     'transactions': [],
+    'monthly_budgets': [],
   }, []);
   factory OfflineState.fromJson(String data) {
     final map = jsonDecode(data) as Map<String, dynamic>;
-    return OfflineState(
-      (map['rows'] as Map).map(
-        (k, v) => MapEntry(
-          k as String,
-          (v as List).map((r) => Map<String, dynamic>.from(r as Map)).toList(),
-        ),
+    final rows = (map['rows'] as Map).map(
+      (k, v) => MapEntry(
+        k as String,
+        (v as List).map((r) => Map<String, dynamic>.from(r as Map)).toList(),
       ),
+    );
+    // Migrate v0.1/v0.2 encrypted snapshots without discarding queued edits.
+    rows.putIfAbsent('monthly_budgets', () => []);
+    return OfflineState(
+      rows,
       (map['outbox'] as List)
           .map(
             (v) => OutboxChange.fromJson(Map<String, dynamic>.from(v as Map)),
@@ -134,13 +139,22 @@ class OfflineState {
       ..sort((a, b) => a.name.compareTo(b.name)),
     entries: rows['transactions']!.map(LedgerEntry.fromJson).toList()
       ..sort((a, b) => b.date.compareTo(a.date)),
+    budgets: (rows['monthly_budgets'] ?? []).map(BudgetLimit.fromJson).toList(),
   );
   OfflineState applyLocal(OutboxChange op) {
     final copy = rows.map(
       (k, v) => MapEntry(k, List<Map<String, dynamic>>.of(v)),
     );
-    copy[op.table]!.removeWhere((row) => row['id'] == op.id);
-    if (!op.remove) copy[op.table]!.add({...op.values, 'id': op.id});
+    final target = copy.putIfAbsent(op.table, () => []);
+    target.removeWhere(
+      (row) =>
+          row['id'] == op.id ||
+          (op.table == 'monthly_budgets' &&
+              !op.remove &&
+              row['month'] == op.values['month'] &&
+              row['category_id'] == op.values['category_id']),
+    );
+    if (!op.remove) target.add({...op.values, 'id': op.id});
     return OfflineState(copy, [...outbox, op]);
   }
 
@@ -158,6 +172,9 @@ class OfflineState {
         .map((c) => {'id': c.id, 'name': c.name})
         .toList(),
     'transactions': s.entries.map((e) => {'id': e.id, ...e.toJson()}).toList(),
+    'monthly_budgets': s.budgets
+        .map((b) => {'id': b.id, ...b.toJson()})
+        .toList(),
   }, []);
 }
 
@@ -173,7 +190,12 @@ class OfflineFinanceRepository implements FinanceRepository {
   Future<void> _tail = Future.value();
   Future<LedgerSnapshot>? _flight;
   int _generation = 0;
-  OfflineFinanceRepository({required this.cache, required this.remote});
+  final String ownerKey;
+  OfflineFinanceRepository({
+    required this.cache,
+    required this.remote,
+    this.ownerKey = "local-test",
+  });
   int get pendingCount => _state.outbox.length;
   bool isPending(String id) => _state.outbox.any((c) => c.id == id);
   LedgerSnapshot get snapshot => _state.snapshot;
@@ -237,6 +259,24 @@ class OfflineFinanceRepository implements FinanceRepository {
   @override
   Future<void> deleteEntry(String id) =>
       _enqueue(OutboxChange('transactions', id, {}, remove: true));
+  @override
+  Future<void> setBudget(DateTime month, String? categoryId, int cents) {
+    if (cents < 0) throw ArgumentError('Orçamento negativo.');
+    final id = budgetId(ownerKey, month, categoryId);
+    return _enqueue(
+      OutboxChange(
+        'monthly_budgets',
+        id,
+        BudgetLimit(
+          id: id,
+          month: month,
+          categoryId: categoryId,
+          cents: cents,
+        ).toJson(),
+      ),
+    );
+  }
+
   Future<LedgerSnapshot> sync() {
     return _flight ??= _syncOnce().whenComplete(() => _flight = null);
   }

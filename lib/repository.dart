@@ -1,4 +1,5 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 import 'models.dart';
 
 abstract interface class FinanceRepository {
@@ -9,6 +10,7 @@ abstract interface class FinanceRepository {
   Future<void> updateCategory(FinanceCategory category);
   Future<void> saveEntry(LedgerEntry entry);
   Future<void> deleteEntry(String id);
+  Future<void> setBudget(DateTime month, String? categoryId, int cents);
 }
 
 class SupabaseFinanceRepository implements FinanceRepository {
@@ -39,6 +41,7 @@ class SupabaseFinanceRepository implements FinanceRepository {
       _all('accounts'),
       _all('categories'),
       _all('transactions'),
+      _all('monthly_budgets'),
     ]);
     final accounts = all[0].map(Account.fromJson).toList()
       ..sort((a, b) => a.name.compareTo(b.name));
@@ -50,6 +53,7 @@ class SupabaseFinanceRepository implements FinanceRepository {
       accounts: accounts,
       categories: categories,
       entries: entries,
+      budgets: all[3].map(BudgetLimit.fromJson).toList(),
     );
   }
 
@@ -104,6 +108,28 @@ class SupabaseFinanceRepository implements FinanceRepository {
   Future<void> deleteEntry(String id) async {
     await client.from('transactions').delete().eq('id', id).select().single();
   }
+
+  @override
+  Future<void> setBudget(DateTime month, String? categoryId, int cents) async {
+    final owner = userId ?? client.auth.currentUser?.id;
+    if (owner == null) throw StateError('Sessão ausente.');
+    if (cents < 0) throw ArgumentError('Orçamento negativo.');
+    final id = budgetId(owner, month, categoryId);
+    await client
+        .from('monthly_budgets')
+        .upsert({
+          'id': id,
+          'user_id': owner,
+          ...BudgetLimit(
+            id: id,
+            month: month,
+            categoryId: categoryId,
+            cents: cents,
+          ).toJson(),
+        }, onConflict: 'user_id,month,category_id')
+        .select('id')
+        .single();
+  }
 }
 
 /// Explicit demo mode. Nothing is sent to Supabase, and all changes reset on exit.
@@ -119,8 +145,29 @@ class DemoRepository implements FinanceRepository {
     const FinanceCategory('salary', 'Salário'),
   ];
   late final List<LedgerEntry> _entries;
+  late final List<BudgetLimit> _budgets;
   DemoRepository() {
     final now = DateTime.now();
+    final month = DateTime(now.year, now.month);
+    _budgets = [
+      BudgetLimit(
+        id: budgetId('demo', month, null),
+        month: month,
+        cents: 100000,
+      ),
+      BudgetLimit(
+        id: budgetId('demo', month, 'fuel'),
+        month: month,
+        categoryId: 'fuel',
+        cents: 30000,
+      ),
+      BudgetLimit(
+        id: budgetId('demo', month, 'food'),
+        month: month,
+        categoryId: 'food',
+        cents: 35000,
+      ),
+    ];
     _entries = [
       LedgerEntry(
         id: '1',
@@ -156,6 +203,7 @@ class DemoRepository implements FinanceRepository {
     accounts: List.of(_accounts),
     categories: List.of(_categories),
     entries: List.of(_entries)..sort((a, b) => b.date.compareTo(a.date)),
+    budgets: List.of(_budgets),
   );
   @override
   Future<void> createAccount(String name, int openingCents) async =>
@@ -195,6 +243,32 @@ class DemoRepository implements FinanceRepository {
   }
 
   @override
+  Future<void> setBudget(DateTime month, String? categoryId, int cents) async {
+    if (cents < 0) throw ArgumentError('Orçamento negativo.');
+    final id = budgetId('demo', month, categoryId);
+    _budgets.removeWhere((b) => b.id == id);
+    _budgets.add(
+      BudgetLimit(
+        id: id,
+        month: DateTime(month.year, month.month),
+        categoryId: categoryId,
+        cents: cents,
+      ),
+    );
+  }
+
+  @override
   Future<void> deleteEntry(String id) async =>
       _entries.removeWhere((e) => e.id == id);
 }
+
+// A UUID v5 derived from the owner, month and category avoids duplicate ceilings
+// when two previously-offline devices configure the same budget independently.
+String budgetId(
+  String owner,
+  DateTime month,
+  String? categoryId,
+) => const Uuid().v5(
+  '6ba7b811-9dad-11d1-80b4-00c04fd430c8',
+  'finnora:$owner:${dateKey(DateTime(month.year, month.month))}:${categoryId ?? "all"}',
+);

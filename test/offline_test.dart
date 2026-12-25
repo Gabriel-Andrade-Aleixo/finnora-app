@@ -178,6 +178,52 @@ void main() {
       expect(repo.snapshot.categoryName(category.id), 'Alimentação');
     },
   );
+  test(
+    'v0.2 cache upgrades with queued transactions intact and budgets are idempotent',
+    () async {
+      final cache = MemoryCache(), remote = FakeRemote();
+      // Exact shape of the earlier encrypted cache, with no monthly_budgets key.
+      cache.value =
+          '{"rows":{"accounts":[{"id":"old-account","name":"Carteira","opening_balance":"30.00"}],"categories":[],"transactions":[]},"outbox":[{"table":"accounts","id":"old-account","values":{"name":"Carteira","opening_balance":"30.00"},"remove":false}]}';
+      final repo = OfflineFinanceRepository(
+        cache: cache,
+        remote: remote,
+        ownerKey: 'owner-a',
+      );
+      await repo.load();
+      expect(repo.pendingCount, 1);
+      expect(repo.snapshot.balance, 3000);
+      final month = DateTime(2026, 12, 25);
+      await repo.setBudget(month, null, 10000);
+      await repo.setBudget(month, null, 15000);
+      expect(repo.snapshot.budgets.length, 1);
+      expect(repo.snapshot.budgetFor(month, null)?.cents, 15000);
+      final id = repo.snapshot.budgetFor(month, null)!.id;
+      expect(id, budgetId('owner-a', DateTime(2026, 12), null));
+      expect(id, isNot(budgetId('owner-b', month, null)));
+      await repo.saveEntry(
+        LedgerEntry(
+          id: '',
+          accountId: 'old-account',
+          description: 'Teste',
+          kind: EntryKind.expense,
+          cents: 2500,
+          date: month,
+        ),
+      );
+      expect(repo.snapshot.budgetSpent(month, null), 2500);
+      remote.online = true;
+      remote.loseResponse = true;
+      await repo.sync();
+      await repo.sync();
+      expect(repo.pendingCount, 0);
+      expect(repo.snapshot.budgets.single.cents, 15000);
+      await repo.setBudget(month, null, 0);
+      await repo.sync();
+      expect(repo.snapshot.budgetFor(month, null)?.cents, 0);
+      expect(repo.snapshot.entries.length, 1);
+    },
+  );
   test('demo data is independent from actual database', () async {
     final demo = DemoRepository();
     final before = await demo.load();
