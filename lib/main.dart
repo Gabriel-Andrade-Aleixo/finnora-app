@@ -1,12 +1,15 @@
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import 'models.dart';
 import 'offline_repository.dart';
 import 'repository.dart';
 import 'secure_auth_storage.dart';
+import 'spending_chart.dart';
 
 const mint = Color(0xff7be7bf);
 const bg = Color(0xff0b1523);
@@ -160,6 +163,11 @@ class _SessionGateState extends State<SessionGate> {
         key: ValueKey(_userId),
         repo: repo,
         demo: false,
+        onChangePassword: (password) async {
+          await widget.client!.auth.updateUser(
+            UserAttributes(password: password),
+          );
+        },
         onExit: () async {
           await repo.clearCache();
           await widget.client!.auth.signOut();
@@ -196,12 +204,18 @@ class Brand extends StatelessWidget {
         child: const Icon(Icons.account_balance_wallet_rounded, color: bg),
       ),
       const SizedBox(width: 12),
-      const Text(
-        'finnora',
-        style: TextStyle(
-          fontSize: 25,
-          fontWeight: FontWeight.w800,
-          letterSpacing: -1.4,
+      const Flexible(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            'finnora',
+            style: TextStyle(
+              fontSize: 25,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -1.4,
+            ),
+          ),
         ),
       ),
     ],
@@ -426,11 +440,13 @@ class LedgerScreen extends StatefulWidget {
   final FinanceRepository repo;
   final FutureOr<void> Function() onExit;
   final bool demo;
+  final Future<void> Function(String)? onChangePassword;
   const LedgerScreen({
     super.key,
     required this.repo,
     required this.demo,
     required this.onExit,
+    this.onChangePassword,
   });
   @override
   State<LedgerScreen> createState() => _LedgerScreenState();
@@ -569,6 +585,16 @@ class _LedgerScreenState extends State<LedgerScreen>
     }
   }
 
+  Future<void> _changePassword() async {
+    final callback = widget.onChangePassword;
+    if (callback == null) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PasswordDialog(onSave: callback),
+    );
+  }
+
   Future<void> _account([Account? existing]) async {
     final result = await showDialog<(String, int)>(
       context: context,
@@ -654,118 +680,225 @@ class _LedgerScreenState extends State<LedgerScreen>
     visibleCount = 50;
   });
 
+  static const _navLabels = ['Visão geral', 'Extrato', 'Contas', 'Orçamento'];
+  static const _navIcons = [
+    Icons.dashboard_outlined,
+    Icons.receipt_long_outlined,
+    Icons.wallet_outlined,
+    Icons.flag_outlined,
+  ];
+  static const _navSelected = [
+    Icons.dashboard,
+    Icons.receipt_long,
+    Icons.wallet,
+    Icons.flag,
+  ];
+  void _selectPage(int value) => setState(() => page = value);
+
   @override
   Widget build(BuildContext context) {
     final d = data;
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: bg,
-        scrolledUnderElevation: 0,
-        title: const Brand(),
-        actions: [
-          if (!widget.demo)
-            IconButton(
-              tooltip: 'Sincronizar agora',
-              onPressed: _syncing ? null : _sync,
-              icon: _syncing
-                  ? const SizedBox(
-                      width: 19,
-                      height: 19,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.sync),
-            ),
-          IconButton(
-            tooltip: widget.demo ? 'Sair da demonstração' : 'Sair da conta',
-            onPressed: _exit,
-            icon: const Icon(Icons.logout),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        backgroundColor: panel,
-        indicatorColor: const Color(0xff25465a),
-        selectedIndex: page,
-        onDestinationSelected: (v) => setState(() => page = v),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard),
-            label: 'Visão geral',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.receipt_long_outlined),
-            selectedIcon: Icon(Icons.receipt_long),
-            label: 'Extrato',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.wallet_outlined),
-            selectedIcon: Icon(Icons.wallet),
-            label: 'Contas',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.flag_outlined),
-            selectedIcon: Icon(Icons.flag),
-            label: 'Orçamento',
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: mint,
-        foregroundColor: bg,
-        onPressed: d == null ? null : () => _entry(),
-        icon: const Icon(Icons.add),
-        label: const Text('Novo lançamento'),
-      ),
-      body: SafeArea(
-        child: d == null
-            ? Center(
-                child: error == null
-                    ? const CircularProgressIndicator()
-                    : Column(
-                        mainAxisSize: MainAxisSize.min,
+    final size = MediaQuery.sizeOf(context);
+    final wide = size.width >= 900 && size.height >= 560;
+    final content = SafeArea(
+      child: d == null
+          ? Center(
+              child: error == null
+                  ? const CircularProgressIndicator()
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(error!),
+                        TextButton(
+                          onPressed: _load,
+                          child: const Text('Tentar novamente'),
+                        ),
+                      ],
+                    ),
+            )
+          : RefreshIndicator(
+              onRefresh: offline != null ? _sync : _load,
+              child: ListView(
+                key: PageStorageKey('ledger-page-$page'),
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.fromLTRB(
+                  wide ? 28 : 16,
+                  14,
+                  wide ? 28 : 16,
+                  wide ? 32 : 100,
+                ),
+                children: [
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1260),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text(error!),
-                          TextButton(
-                            onPressed: _load,
-                            child: const Text('Tentar novamente'),
+                          _status(),
+                          const SizedBox(height: 20),
+                          if (page == 0) ..._dashboard(d),
+                          if (page == 1) ..._history(d),
+                          if (page == 2) ..._accounts(d),
+                          if (page == 3) ..._budgets(d),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+    );
+    return Scaffold(
+      appBar: wide
+          ? null
+          : AppBar(
+              backgroundColor: bg,
+              scrolledUnderElevation: 0,
+              title: const Brand(),
+              actions: [
+                if (!widget.demo)
+                  IconButton(
+                    tooltip: 'Sincronizar agora',
+                    onPressed: _syncing ? null : _sync,
+                    icon: _syncing
+                        ? const SizedBox(
+                            width: 19,
+                            height: 19,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync),
+                  ),
+                IconButton(
+                  tooltip: widget.demo
+                      ? 'Sair da demonstração'
+                      : 'Sair da conta',
+                  onPressed: _exit,
+                  icon: const Icon(Icons.logout),
+                ),
+                const SizedBox(width: 4),
+              ],
+            ),
+      bottomNavigationBar: wide
+          ? null
+          : NavigationBar(
+              backgroundColor: panel,
+              indicatorColor: const Color(0xff25465a),
+              selectedIndex: page,
+              labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+              onDestinationSelected: _selectPage,
+              destinations: [
+                for (var i = 0; i < _navLabels.length; i++)
+                  NavigationDestination(
+                    icon: Icon(_navIcons[i]),
+                    selectedIcon: Icon(_navSelected[i]),
+                    label: _navLabels[i],
+                  ),
+              ],
+            ),
+      floatingActionButton: wide
+          ? null
+          : FloatingActionButton.extended(
+              backgroundColor: mint,
+              foregroundColor: bg,
+              onPressed: d == null ? null : () => _entry(),
+              icon: const Icon(Icons.add),
+              label: const Text('Novo lançamento'),
+            ),
+      body: wide
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  width: 228,
+                  child: Material(
+                    color: panel,
+                    child: SafeArea(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.fromLTRB(20, 24, 20, 26),
+                            child: Brand(),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            child: FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 16,
+                                ),
+                              ),
+                              onPressed: d == null ? null : () => _entry(),
+                              icon: const Icon(Icons.add),
+                              label: const Text('Novo lançamento'),
+                            ),
+                          ),
+                          const SizedBox(height: 28),
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 24),
+                            child: Text(
+                              'GERENCIAMENTO',
+                              style: TextStyle(
+                                color: muted,
+                                fontSize: 11,
+                                letterSpacing: 1.3,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          for (var i = 0; i < _navLabels.length; i++)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 3,
+                              ),
+                              child: ListTile(
+                                selected: page == i,
+                                selectedColor: mint,
+                                selectedTileColor: const Color(0xff25465a),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                leading: Icon(
+                                  page == i ? _navSelected[i] : _navIcons[i],
+                                ),
+                                title: Text(_navLabels[i]),
+                                onTap: () => _selectPage(i),
+                              ),
+                            ),
+                          const Spacer(),
+                          if (!widget.demo)
+                            ListTile(
+                              onTap: _syncing ? null : _sync,
+                              leading: const Icon(Icons.sync),
+                              title: const Text('Sincronizar agora'),
+                            ),
+                          ListTile(
+                            leading: const Icon(Icons.logout),
+                            title: Text(
+                              widget.demo
+                                  ? 'Sair da demonstração'
+                                  : 'Sair da conta',
+                            ),
+                            onTap: _exit,
+                          ),
+                          const Padding(
+                            padding: EdgeInsets.fromLTRB(20, 12, 20, 20),
+                            child: Text(
+                              'Finnora • v$appVersion',
+                              style: TextStyle(color: muted, fontSize: 12),
+                            ),
                           ),
                         ],
                       ),
-              )
-            : RefreshIndicator(
-                onRefresh: () async {
-                  if (offline != null) {
-                    await _sync();
-                  } else {
-                    await _load();
-                  }
-                },
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 105),
-                  children: [
-                    Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 960),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _status(),
-                            const SizedBox(height: 18),
-                            if (page == 0) ..._dashboard(d),
-                            if (page == 1) ..._history(d),
-                            if (page == 2) ..._accounts(d),
-                            if (page == 3) ..._budgets(d),
-                          ],
-                        ),
-                      ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
-      ),
+                Expanded(child: content),
+              ],
+            )
+          : content,
     );
   }
 
@@ -1057,17 +1190,131 @@ class _LedgerScreenState extends State<LedgerScreen>
   ];
 
   List<Widget> _dashboard(LedgerSnapshot d) {
-    final income = d.monthly(month, EntryKind.income),
-        expense = d.monthly(month, EntryKind.expense);
-    final entries = d.monthEntries(month);
-    final recent = entries.take(4);
-    final categoryTotals = <String, int>{};
-    for (final t in entries.where((e) => e.kind == EntryKind.expense)) {
-      final name = d.categoryName(t.categoryId);
-      categoryTotals[name] = (categoryTotals[name] ?? 0) + t.cents;
-    }
-    final sorted = categoryTotals.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
+    final income = d.monthly(month, EntryKind.income);
+    final expense = d.monthly(month, EntryKind.expense);
+    final entries = filterEntries(d, month);
+    final balanceCard = Container(
+      padding: const EdgeInsets.all(23),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        gradient: const LinearGradient(
+          colors: [Color(0xff1a4c4d), Color(0xff183249)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        border: Border.all(color: const Color(0xff426a6b)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.account_balance_wallet_outlined, color: mint),
+              SizedBox(width: 8),
+              Text(
+                'Saldo total',
+                style: TextStyle(
+                  color: Color(0xffd0f6eb),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 15),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              money(d.balance),
+              style: const TextStyle(
+                fontSize: 38,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -1.5,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '${d.accounts.length} conta(s) • inclui saldos iniciais',
+            style: const TextStyle(color: muted, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+    final metrics = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: _metric('Entradas', income, Icons.south_west, mint)),
+        const SizedBox(width: 10),
+        Expanded(child: _metric('Saídas', expense, Icons.north_east, negative)),
+      ],
+    );
+    final chart = SpendingChart(
+      slices: spendingSlices(d, month),
+      onSelect: (slice) => setState(() {
+        page = 1;
+        filter = EntryKind.expense;
+        categoryFilter = slice.filter;
+        accountFilter = null;
+        searchController.clear();
+        oldestFirst = false;
+        visibleCount = 50;
+      }),
+    );
+    final recent = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _heading(
+          'Últimas movimentações',
+          () => setState(() {
+            page = 1;
+            filter = null;
+            accountFilter = null;
+            categoryFilter = null;
+            searchController.clear();
+            oldestFirst = false;
+            visibleCount = 50;
+          }),
+        ),
+        const SizedBox(height: 8),
+        if (entries.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(18),
+              child: Text(
+                'Comece registrando uma receita ou despesa.',
+                style: TextStyle(color: muted),
+              ),
+            ),
+          )
+        else
+          ...entries.take(4).map((e) => _entryTile(d, e)),
+      ],
+    );
+    final monthlyNet = Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            const Expanded(child: Text('Resultado do mês')),
+            const SizedBox(width: 6),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  money(income - expense),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 19,
+                    color: income >= expense ? mint : negative,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
     return [
       const Text(
         'Visão geral',
@@ -1082,135 +1329,74 @@ class _LedgerScreenState extends State<LedgerScreen>
         'Seu controle financeiro, sem complicação.',
         style: TextStyle(color: muted),
       ),
-      const SizedBox(height: 18),
-      Container(
-        padding: const EdgeInsets.all(23),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(22),
-          gradient: const LinearGradient(
-            colors: [Color(0xff1a4c4d), Color(0xff183249)],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          border: Border.all(color: const Color(0xff426a6b)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
+      const SizedBox(height: 14),
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final twoColumns = constraints.maxWidth >= 680;
+          if (!twoColumns) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Icon(Icons.account_balance_wallet_outlined, color: mint),
-                SizedBox(width: 8),
-                Text(
-                  'Saldo total',
-                  style: TextStyle(
-                    color: Color(0xffd0f6eb),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+                balanceCard,
+                const SizedBox(height: 12),
+                _monthSelector(),
+                const SizedBox(height: 8),
+                metrics,
+                const SizedBox(height: 10),
+                monthlyNet,
+                const SizedBox(height: 16),
+                chart,
+                const SizedBox(height: 16),
+                _budgetCard(d, null, dashboard: true),
+                const SizedBox(height: 20),
+                recent,
               ],
-            ),
-            const SizedBox(height: 15),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                money(d.balance),
-                style: const TextStyle(
-                  fontSize: 38,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -1.5,
-                ),
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: balanceCard),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        _monthSelector(),
+                        const SizedBox(height: 8),
+                        metrics,
+                      ],
+                    ),
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              '${d.accounts.length} conta(s) • inclui saldos iniciais',
-              style: const TextStyle(color: muted, fontSize: 12),
-            ),
-          ],
-        ),
+              const SizedBox(height: 14),
+              monthlyNet,
+              const SizedBox(height: 16),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 5, child: chart),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    flex: 6,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _budgetCard(d, null, dashboard: true),
+                        const SizedBox(height: 20),
+                        recent,
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
       ),
-      const SizedBox(height: 16),
-      _monthSelector(),
-      const SizedBox(height: 10),
-      Row(
-        children: [
-          Expanded(child: _metric('Receitas', income, Icons.south_west, mint)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _metric('Despesas', expense, Icons.north_east, negative),
-          ),
-        ],
-      ),
-      const SizedBox(height: 18),
-      _budgetCard(d, null, dashboard: true),
-      const SizedBox(height: 20),
-      _heading('Despesas por categoria', null),
-      const SizedBox(height: 8),
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: sorted.isEmpty
-              ? const Text(
-                  'Nenhuma despesa neste mês.',
-                  style: TextStyle(color: muted),
-                )
-              : Column(
-                  children: sorted
-                      .take(5)
-                      .map(
-                        (e) => Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 7),
-                          child: Column(
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      e.key,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  Text(
-                                    money(e.value),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 7),
-                              LinearProgressIndicator(
-                                value: expense == 0 ? 0 : e.value / expense,
-                                color: mint,
-                                backgroundColor: const Color(0xff294157),
-                                borderRadius: BorderRadius.circular(6),
-                                minHeight: 7,
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                      .toList(),
-                ),
-        ),
-      ),
-      const SizedBox(height: 20),
-      _heading('Últimas movimentações', () => setState(() => page = 1)),
-      const SizedBox(height: 8),
-      if (entries.isEmpty)
-        const Card(
-          child: Padding(
-            padding: EdgeInsets.all(18),
-            child: Text(
-              'Comece registrando uma receita ou despesa.',
-              style: TextStyle(color: muted),
-            ),
-          ),
-        )
-      else
-        ...recent.map((e) => _entryTile(d, e)),
     ];
   }
 
@@ -1252,24 +1438,37 @@ class _LedgerScreenState extends State<LedgerScreen>
         TextButton(onPressed: action, child: const Text('Ver todas')),
     ],
   );
-  Widget _monthSelector() => Row(
-    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-    children: [
-      IconButton(
-        tooltip: 'Mês anterior',
-        onPressed: () => _moveMonth(-1),
-        icon: const Icon(Icons.chevron_left),
-      ),
-      Text(
-        DateFormat("MMMM 'de' yyyy", 'pt_BR').format(month),
-        style: const TextStyle(fontWeight: FontWeight.w600),
-      ),
-      IconButton(
-        tooltip: 'Próximo mês',
-        onPressed: () => _moveMonth(1),
-        icon: const Icon(Icons.chevron_right),
-      ),
-    ],
+  Widget _monthSelector() => Card(
+    child: Row(
+      children: [
+        IconButton(
+          tooltip: 'Mês anterior',
+          onPressed: () => _moveMonth(-1),
+          icon: const Icon(Icons.chevron_left),
+        ),
+        Expanded(
+          child: Text(
+            DateFormat("MMMM 'de' yyyy", 'pt_BR').format(month),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+        IconButton(
+          tooltip: 'Voltar ao mês atual',
+          onPressed: () => setState(() {
+            final now = DateTime.now();
+            month = DateTime(now.year, now.month);
+            visibleCount = 50;
+          }),
+          icon: const Icon(Icons.today_outlined, size: 20),
+        ),
+        IconButton(
+          tooltip: 'Próximo mês',
+          onPressed: () => _moveMonth(1),
+          icon: const Icon(Icons.chevron_right),
+        ),
+      ],
+    ),
   );
   List<Widget> _history(LedgerSnapshot d) {
     final account = d.accounts.any((a) => a.id == accountFilter)
@@ -1419,11 +1618,16 @@ class _LedgerScreenState extends State<LedgerScreen>
           child: Row(
             children: [
               const Expanded(child: Text('Total filtrado')),
-              Text(
-                money(total),
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: total >= 0 ? mint : negative,
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    money(total),
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: total >= 0 ? mint : negative,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -1539,6 +1743,18 @@ class _LedgerScreenState extends State<LedgerScreen>
       'Toque em uma conta ou categoria para editar.',
       style: TextStyle(color: muted),
     ),
+    if (widget.onChangePassword != null) ...[
+      const SizedBox(height: 12),
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.lock_outline, color: mint),
+          title: const Text('Alterar senha de acesso'),
+          subtitle: const Text('Escolha uma senha que só você conhece.'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _changePassword,
+        ),
+      ),
+    ],
     const SizedBox(height: 16),
     Row(
       children: [
@@ -1622,6 +1838,104 @@ class _LedgerScreenState extends State<LedgerScreen>
             .toList(),
       ),
   ];
+}
+
+class PasswordDialog extends StatefulWidget {
+  final Future<void> Function(String) onSave;
+  const PasswordDialog({super.key, required this.onSave});
+  @override
+  State<PasswordDialog> createState() => _PasswordDialogState();
+}
+
+class _PasswordDialogState extends State<PasswordDialog> {
+  final form = GlobalKey<FormState>();
+  final password = TextEditingController(),
+      confirmation = TextEditingController();
+  bool busy = false;
+  String? error;
+
+  @override
+  void dispose() {
+    password.dispose();
+    confirmation.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (!form.currentState!.validate() || busy) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await widget.onSave(password.text);
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pop(context);
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Senha alterada com sucesso.')),
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error =
+              'Não foi possível alterar a senha. Confira sua conexão e entre novamente se necessário.';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Alterar senha de acesso'),
+    content: SizedBox(
+      width: 360,
+      child: Form(
+        key: form,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: password,
+                enabled: !busy,
+                obscureText: true,
+                autofillHints: const [AutofillHints.newPassword],
+                decoration: const InputDecoration(labelText: 'Nova senha'),
+                validator: (value) => (value ?? '').length < 12
+                    ? 'Use pelo menos 12 caracteres.'
+                    : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: confirmation,
+                enabled: !busy,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Confirmar senha'),
+                validator: (value) =>
+                    value != password.text ? 'As senhas não coincidem.' : null,
+              ),
+              if (error != null) ...[
+                const SizedBox(height: 12),
+                Text(error!, style: const TextStyle(color: negative)),
+              ],
+            ],
+          ),
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: busy ? null : () => Navigator.pop(context),
+        child: const Text('Cancelar'),
+      ),
+      FilledButton(
+        onPressed: busy ? null : _save,
+        child: Text(busy ? 'Salvando...' : 'Alterar senha'),
+      ),
+    ],
+  );
 }
 
 class NameDialog extends StatefulWidget {
@@ -1757,6 +2071,7 @@ class _EntryDialogState extends State<EntryDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
     title: Text(
       widget.existing == null ? 'Novo lançamento' : 'Editar lançamento',
     ),
@@ -1788,7 +2103,9 @@ class _EntryDialogState extends State<EntryDialog> {
               const SizedBox(height: 18),
               TextFormField(
                 controller: amount,
-                autofocus: widget.existing == null,
+                autofocus:
+                    widget.existing == null &&
+                    MediaQuery.sizeOf(context).width >= 600,
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),

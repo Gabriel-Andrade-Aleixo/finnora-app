@@ -35,3 +35,28 @@ Busca por descrição, conta e categoria (inclui busca sem acentos), filtros de 
 
 ### Versão 0.3
 Planejamento mensal independente por mês e categoria. A nova tabela `monthly_budgets` tem RLS por proprietário, vínculo composto de categoria e uma única meta por mês/categoria; UUIDs determinísticos evitam duplicar metas de dois aparelhos. O dashboard e a aba Orçamento mostram gasto acumulado, limite, saldo disponível ou excedente, e atualizam os valores a partir dos lançamentos inclusive os locais pendentes. A meta de valor zero fica desativada, sem excluir movimentações. A migração aplicada ao Supabase está em `20261225203702_create_monthly_budgets.sql`. A cópia local de versões anteriores é migrada preservando a fila de sincronização.
+
+### Android: APK assinado para distribuição
+
+O projeto aceita a chave de assinatura privada do proprietário em
+`android/key.properties` (arquivo ignorado pelo Git). Este arquivo deve
+conter `storeFile` (caminho absoluto da chave), `storePassword`,
+`keyAlias` e `keyPassword`. Não faça commit da chave, senhas ou arquivos
+locais. Guarde a mesma chave de assinatura para que futuras versões possam
+ser instaladas por cima da anterior, sem apagar dados locais pendentes.
+Sem esse arquivo, o APK release é assinado com chave de debug apenas para
+testes.
+
+Com a versão Flutter fixada e o Android SDK preparado:
+
+```bash
+flutter pub get --enforce-lockfile
+flutter build apk --release --target-platform android-arm64 \
+  --dart-define=APP_VERSION=0.4.0 \
+  --dart-define="SUPABASE_URL=$SUPABASE_URL" \
+  --dart-define="SUPABASE_PUBLISHABLE_KEY=$SUPABASE_PUBLISHABLE_KEY"
+```
+
+Use exclusivamente a chave publicável do Supabase no cliente. Confira
+o certificado e o AndroidManifest do APK com `apksigner verify --print-certs`
+e `apkanalyzer manifest print` antes de entregar.
