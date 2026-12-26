@@ -52,7 +52,7 @@ Com a versão Flutter fixada e o Android SDK preparado:
 ```bash
 flutter pub get --enforce-lockfile
 flutter build apk --release --target-platform android-arm64 \
-  --dart-define=APP_VERSION=0.4.0 \
+  --dart-define=APP_VERSION=0.5.0 \
   --dart-define="SUPABASE_URL=$SUPABASE_URL" \
   --dart-define="SUPABASE_PUBLISHABLE_KEY=$SUPABASE_PUBLISHABLE_KEY"
 ```
@@ -60,3 +60,13 @@ flutter build apk --release --target-platform android-arm64 \
 Use exclusivamente a chave publicável do Supabase no cliente. Confira
 o certificado e o AndroidManifest do APK com `apksigner verify --print-certs`
 e `apkanalyzer manifest print` antes de entregar.
+
+### Versão 0.5 — Relatórios
+A aba Relatórios mostra todas as categorias do mês sem agrupar ou esconder
+valores pequenos, com percentuais e acesso ao extrato filtrado. O gráfico de
+linha compara 12 meses de um ano, com filtro por categoria e lista dos valores
+mensais; meses futuros sem registro não são projetados. O filtro sem aplicações
+e transferências próprias usa explicitamente os nomes das categorias
+Investimentos e reservas e Transferências próprias, sem modificar nenhum
+lançamento. Pix e faturas podem incluir outros fluxos, não somente consumo.
+A análise consulta o mesmo snapshot local protegido usado pelo dashboard.

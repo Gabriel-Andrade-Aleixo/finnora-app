@@ -10,6 +10,7 @@ import 'offline_repository.dart';
 import 'repository.dart';
 import 'secure_auth_storage.dart';
 import 'spending_chart.dart';
+import 'reports.dart';
 
 const mint = Color(0xff7be7bf);
 const bg = Color(0xff0b1523);
@@ -37,8 +38,7 @@ Future<void> main() async {
       );
       client = Supabase.instance.client;
     } catch (_) {
-      setupError =
-          'Não foi possível inicializar a conexão. Você ainda pode explorar a demonstração.';
+      setupError = 'Não foi possível inicializar a conexão. Você ainda pode explorar a demonstração.';
     }
   }
   runApp(FinnoraApp(client: client, setupError: setupError));
@@ -263,8 +263,7 @@ class _AuthScreenState extends State<AuthScreen> {
         if (result.session == null && mounted) {
           setState(() {
             signup = false;
-            message =
-                'Cadastro enviado. Confirme seu e-mail e depois entre com a sua senha.';
+            message = 'Cadastro enviado. Confirme seu e-mail e depois entre com a sua senha.';
             password.clear();
           });
         }
@@ -374,9 +373,7 @@ class _AuthScreenState extends State<AuthScreen> {
                           if (widget.client == null || message != null) ...[
                             const SizedBox(height: 14),
                             Text(
-                              message ??
-                                  widget.setupError ??
-                                  'Configure o Supabase para entrar. A demonstração funciona sem conta.',
+                              message ?? widget.setupError ?? 'Configure o Supabase para entrar. A demonstração funciona sem conta.',
                               style: const TextStyle(color: muted),
                             ),
                           ],
@@ -680,18 +677,26 @@ class _LedgerScreenState extends State<LedgerScreen>
     visibleCount = 50;
   });
 
-  static const _navLabels = ['Visão geral', 'Extrato', 'Contas', 'Orçamento'];
+  static const _navLabels = [
+    'Visão geral',
+    'Extrato',
+    'Contas',
+    'Orçamento',
+    'Relatórios',
+  ];
   static const _navIcons = [
     Icons.dashboard_outlined,
     Icons.receipt_long_outlined,
     Icons.wallet_outlined,
     Icons.flag_outlined,
+    Icons.show_chart,
   ];
   static const _navSelected = [
     Icons.dashboard,
     Icons.receipt_long,
     Icons.wallet,
     Icons.flag,
+    Icons.analytics_outlined,
   ];
   void _selectPage(int value) => setState(() => page = value);
 
@@ -699,7 +704,7 @@ class _LedgerScreenState extends State<LedgerScreen>
   Widget build(BuildContext context) {
     final d = data;
     final size = MediaQuery.sizeOf(context);
-    final wide = size.width >= 900 && size.height >= 560;
+    final wide = size.width >= 900 && size.height >= 650;
     final content = SafeArea(
       child: d == null
           ? Center(
@@ -740,6 +745,16 @@ class _LedgerScreenState extends State<LedgerScreen>
                           if (page == 1) ..._history(d),
                           if (page == 2) ..._accounts(d),
                           if (page == 3) ..._budgets(d),
+                          if (page == 4)
+                            SpendingReport(
+                              data: d,
+                              month: month,
+                              onMonth: (value) => setState(() {
+                                month = value;
+                                visibleCount = 50;
+                              }),
+                              onCategory: _openExpenseCategory,
+                            ),
                         ],
                       ),
                     ),
@@ -1189,6 +1204,16 @@ class _LedgerScreenState extends State<LedgerScreen>
       ),
   ];
 
+  void _openExpenseCategory(String? category) => setState(() {
+    page = 1;
+    filter = EntryKind.expense;
+    categoryFilter = category;
+    accountFilter = null;
+    searchController.clear();
+    oldestFirst = false;
+    visibleCount = 50;
+  });
+
   List<Widget> _dashboard(LedgerSnapshot d) {
     final income = d.monthly(month, EntryKind.income);
     final expense = d.monthly(month, EntryKind.expense);
@@ -1251,15 +1276,8 @@ class _LedgerScreenState extends State<LedgerScreen>
     );
     final chart = SpendingChart(
       slices: spendingSlices(d, month),
-      onSelect: (slice) => setState(() {
-        page = 1;
-        filter = EntryKind.expense;
-        categoryFilter = slice.filter;
-        accountFilter = null;
-        searchController.clear();
-        oldestFirst = false;
-        visibleCount = 50;
-      }),
+      onSelect: (slice) => _openExpenseCategory(slice.filter),
+      onViewAll: () => _selectPage(4),
     );
     final recent = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1837,6 +1855,11 @@ class _LedgerScreenState extends State<LedgerScreen>
             )
             .toList(),
       ),
+    const SizedBox(height: 16),
+    const Text(
+      'Finnora • v$appVersion',
+      style: TextStyle(color: muted, fontSize: 12),
+    ),
   ];
 }
 
@@ -1879,8 +1902,7 @@ class _PasswordDialogState extends State<PasswordDialog> {
       if (mounted) {
         setState(() {
           busy = false;
-          error =
-              'Não foi possível alterar a senha. Confira sua conexão e entre novamente se necessário.';
+          error = 'Não foi possível alterar a senha. Confira sua conexão e entre novamente se necessário.';
         });
       }
     }

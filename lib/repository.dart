@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
+
 import 'models.dart';
 
 abstract interface class FinanceRepository {
@@ -143,6 +144,8 @@ class DemoRepository implements FinanceRepository {
     const FinanceCategory('food', 'Alimentação'),
     const FinanceCategory('fuel', 'Transporte'),
     const FinanceCategory('salary', 'Salário'),
+    const FinanceCategory('leisure', 'Lazer'),
+    const FinanceCategory('services', 'Serviços'),
   ];
   late final List<LedgerEntry> _entries;
   late final List<BudgetLimit> _budgets;
@@ -196,6 +199,54 @@ class DemoRepository implements FinanceRepository {
         cents: 3290,
         date: now,
       ),
+      // Historical examples only: make the annual demo chart meaningful.
+      for (var i = 1; i <= 6; i++) ...[
+        LedgerEntry(
+          id: 'demo-income-$i',
+          accountId: 'bank',
+          categoryId: 'salary',
+          description: 'Receita (exemplo)',
+          kind: EntryKind.income,
+          cents: 150000,
+          date: DateTime(now.year, now.month - i, 5),
+        ),
+        LedgerEntry(
+          id: 'demo-food-$i',
+          accountId: 'bank',
+          categoryId: 'food',
+          description: 'Mercado (exemplo)',
+          kind: EntryKind.expense,
+          cents: [21000, 26000, 18000, 31000, 22000, 25000][i - 1],
+          date: DateTime(now.year, now.month - i, 10),
+        ),
+        LedgerEntry(
+          id: 'demo-fuel-$i',
+          accountId: 'bank',
+          categoryId: 'fuel',
+          description: 'Transporte (exemplo)',
+          kind: EntryKind.expense,
+          cents: [9500, 14000, 8000, 18000, 12500, 10000][i - 1],
+          date: DateTime(now.year, now.month - i, 12),
+        ),
+        LedgerEntry(
+          id: 'demo-leisure-$i',
+          accountId: 'bank',
+          categoryId: 'leisure',
+          description: 'Lazer (exemplo)',
+          kind: EntryKind.expense,
+          cents: [15000, 8000, 22000, 11000, 17500, 9000][i - 1],
+          date: DateTime(now.year, now.month - i, 15),
+        ),
+        LedgerEntry(
+          id: 'demo-service-$i',
+          accountId: 'bank',
+          categoryId: 'services',
+          description: 'Contas (exemplo)',
+          kind: EntryKind.expense,
+          cents: 16000,
+          date: DateTime(now.year, now.month - i, 20),
+        ),
+      ],
     ];
   }
   @override

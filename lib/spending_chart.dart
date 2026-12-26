@@ -21,7 +21,7 @@ class SpendingSlice {
 }
 
 /// Group by identifier, not name, so similarly named categories stay distinct.
-List<SpendingSlice> spendingSlices(LedgerSnapshot data, DateTime month) {
+List<SpendingSlice> spendingTotals(LedgerSnapshot data, DateTime month) {
   final totals = <String?, int>{};
   for (final e in data.monthEntries(month)) {
     if (e.kind == EntryKind.expense && e.cents > 0) {
@@ -42,6 +42,12 @@ List<SpendingSlice> spendingSlices(LedgerSnapshot data, DateTime month) {
           final c = b.cents.compareTo(a.cents);
           return c != 0 ? c : (a.filter ?? '').compareTo(b.filter ?? '');
         });
+  return sorted;
+}
+
+/// Only the chart is grouped. The report uses the complete category list.
+List<SpendingSlice> spendingSlices(LedgerSnapshot data, DateTime month) {
+  final sorted = spendingTotals(data, month);
   if (sorted.length <= spendingColors.length) return sorted;
   return [
     ...sorted.take(spendingColors.length - 1),
@@ -58,10 +64,12 @@ List<SpendingSlice> spendingSlices(LedgerSnapshot data, DateTime month) {
 class SpendingChart extends StatelessWidget {
   final List<SpendingSlice> slices;
   final void Function(SpendingSlice) onSelect;
+  final VoidCallback? onViewAll;
   const SpendingChart({
     super.key,
     required this.slices,
     required this.onSelect,
+    this.onViewAll,
   });
 
   @override
@@ -214,6 +222,14 @@ class SpendingChart extends StatelessWidget {
                   style: TextStyle(color: muted, fontSize: 12),
                 ),
               ),
+            if (onViewAll != null) ...[
+              const SizedBox(height: 14),
+              OutlinedButton.icon(
+                onPressed: onViewAll,
+                icon: const Icon(Icons.show_chart),
+                label: const Text('Ver relatório completo'),
+              ),
+            ],
           ],
         ),
       ),
