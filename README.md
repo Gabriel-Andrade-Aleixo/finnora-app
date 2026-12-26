@@ -79,3 +79,7 @@ A análise consulta o mesmo snapshot local protegido usado pelo dashboard.
 - Relatórios alternam entre fluxo de caixa (inclui pagamentos) e compras identificadas (inclui as compras a crédito pela data da compra e exclui pagamentos de fatura vinculados e registros antigos de forma não identificada). Os registros históricos não são reclassificados automaticamente.
 - Migração SQL aditiva em `supabase/migrations/20261226104500_credit_purchases.sql`; teste de isolamento, duplicidade e baixa em `supabase/tests/credit_purchases.sql` (dados sintéticos, rollback).
 - A compilação web usa arquivos com hash de conteúdo, recursos locais de renderização e cache de shell separado. Avisos de atualização permitem salvar edições antes de atualizar e nunca apagam o armazenamento de lançamentos. Testes JS: `node --test scripts/tests/web-cache.test.cjs`.
+
+### v0.6.1 — Relatórios por tipo de movimentação
+
+Em **Relatórios → Tipo de movimentação**, selecione saídas da conta, compras e saídas identificadas, somente crédito, somente débito, somente Pix ou forma não informada. O filtro vale para a evolução anual, os totais e todas as categorias do mês. Compras de crédito são reconhecidas pela data da compra; pagamentos de fatura vinculados não entram novamente nessa visão. A opção "forma não informada" permite localizar movimentações históricas ainda não classificadas, sem alterar o extrato.

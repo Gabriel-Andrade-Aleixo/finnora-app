@@ -259,30 +259,36 @@ class LedgerSnapshot {
             e.paymentMethod == PaymentMethod.debit,
       )
       .fold<int>(0, (v, e) => v + e.cents);
+
+  /// Synthetic reporting entries only. They are never saved as bank movements.
+  List<LedgerEntry> get creditSpending => creditPurchases
+      .map(
+        (p) => LedgerEntry(
+          id: 'credit:${p.id}',
+          accountId: '',
+          description: p.title,
+          categoryId: p.categoryId,
+          kind: EntryKind.expense,
+          cents: p.cents,
+          date: p.purchasedOn,
+        ),
+      )
+      .toList();
   List<LedgerEntry> get recognizedSpending => [
     ...entries.where(
       (e) =>
           e.creditPurchaseId == null &&
           e.paymentMethod != PaymentMethod.unknown,
     ),
-    ...creditPurchases.map(
-      (p) => LedgerEntry(
-        id: 'credit:${p.id}',
-        accountId: '',
-        description: p.title,
-        categoryId: p.categoryId,
-        kind: EntryKind.expense,
-        cents: p.cents,
-        date: p.purchasedOn,
-      ),
-    ),
+    ...creditSpending,
   ];
   List<LedgerEntry> monthEntries(DateTime month) => entries
       .where((e) => e.date.month == month.month && e.date.year == month.year)
       .toList();
-  int monthly(DateTime month, EntryKind kind) => monthEntries(
-    month,
-  ).where((e) => e.kind == kind).fold<int>(0, (v, e) => v + e.cents);
+  int monthly(DateTime month, EntryKind kind) =>
+      monthEntries(month)
+          .where((e) => e.kind == kind)
+          .fold<int>(0, (v, e) => v + e.cents);
   BudgetLimit? budgetFor(DateTime month, String? categoryId) => budgets
       .where(
         (b) =>
@@ -291,13 +297,14 @@ class LedgerSnapshot {
             b.categoryId == categoryId,
       )
       .firstOrNull;
-  int budgetSpent(DateTime month, String? categoryId) => monthEntries(month)
-      .where(
-        (e) =>
-            e.kind == EntryKind.expense &&
-            (categoryId == null || e.categoryId == categoryId),
-      )
-      .fold<int>(0, (sum, e) => sum + e.cents);
+  int budgetSpent(DateTime month, String? categoryId) =>
+      monthEntries(month)
+          .where(
+            (e) =>
+                e.kind == EntryKind.expense &&
+                (categoryId == null || e.categoryId == categoryId),
+          )
+          .fold<int>(0, (sum, e) => sum + e.cents);
   String accountName(String id) =>
       accounts.where((a) => a.id == id).firstOrNull?.name ?? 'Conta';
   String categoryName(String? id) =>

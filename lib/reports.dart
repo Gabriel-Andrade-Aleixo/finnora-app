@@ -66,6 +66,84 @@ List<int?> yearlyOutflow(
   });
 }
 
+/// The accounting basis is independent from the category and time filters.
+enum ReportBasis {
+  cash(
+    'Saídas da conta',
+    'Evolução das saídas',
+    'Fluxo de caixa: inclui pagamentos de fatura e todas as saídas efetivas.',
+  ),
+  identified(
+    'Compras e saídas identificadas',
+    'Evolução das compras e saídas',
+    'Inclui os gastos registrados com forma conhecida e as compras a crédito pela data da compra. Exclui pagamentos vinculados e lançamentos antigos sem forma identificada.',
+  ),
+  credit(
+    'Somente crédito',
+    'Evolução no crédito',
+    'Mostra o valor das compras no crédito pela data da compra, inclusive parcelas futuras. Não soma pagamentos de fatura.',
+  ),
+  debit(
+    'Somente débito',
+    'Evolução no débito',
+    'Mostra apenas despesas marcadas explicitamente como débito.',
+  ),
+  pix(
+    'Somente Pix',
+    'Evolução no Pix',
+    'Mostra as saídas marcadas explicitamente como Pix; podem incluir transferências.',
+  ),
+  unknown(
+    'Forma não informada',
+    'Evolução sem forma identificada',
+    'Mostra as saídas que ainda não têm forma de pagamento identificada, sem adivinhar o histórico.',
+  );
+
+  const ReportBasis(this.label, this.heading, this.explanation);
+  final String label, heading, explanation;
+}
+
+/// Reuse the same source for the trend, annual total, monthly category values,
+/// and drilldown. No synthetic entry is written to the repository.
+LedgerSnapshot reportSnapshot(LedgerSnapshot d, ReportBasis basis) {
+  if (basis == ReportBasis.cash) return d;
+  final entries = switch (basis) {
+    ReportBasis.cash => d.entries,
+    ReportBasis.identified => d.recognizedSpending,
+    ReportBasis.credit => d.creditSpending,
+    ReportBasis.debit =>
+      d.entries
+          .where(
+            (e) =>
+                e.kind == EntryKind.expense &&
+                e.paymentMethod == PaymentMethod.debit,
+          )
+          .toList(),
+    ReportBasis.pix =>
+      d.entries
+          .where(
+            (e) =>
+                e.kind == EntryKind.expense &&
+                e.paymentMethod == PaymentMethod.pix,
+          )
+          .toList(),
+    ReportBasis.unknown =>
+      d.entries
+          .where(
+            (e) =>
+                e.kind == EntryKind.expense &&
+                e.paymentMethod == PaymentMethod.unknown,
+          )
+          .toList(),
+  };
+  return LedgerSnapshot(
+    accounts: d.accounts,
+    categories: d.categories,
+    entries: entries,
+    budgets: d.budgets,
+  );
+}
+
 class SpendingReport extends StatefulWidget {
   final LedgerSnapshot data;
   final DateTime month;
@@ -86,12 +164,13 @@ class SpendingReport extends StatefulWidget {
 class _SpendingReportState extends State<SpendingReport> {
   String selected = reportAll;
   bool showMonthly = false;
-  bool purchasesMode = false;
+  ReportBasis basis = ReportBasis.cash;
+  bool get purchasesMode => basis != ReportBasis.cash;
   String _label(String value) {
     if (value == reportAll) {
-      return purchasesMode
-          ? 'Todas as compras identificadas'
-          : 'Todas as saídas';
+      return basis == ReportBasis.cash
+          ? 'Todas as saídas'
+          : 'Todas as categorias';
     }
     if (value == reportWithoutOwnTransfers) {
       return 'Sem aplicações e transferências próprias';
@@ -103,14 +182,7 @@ class _SpendingReportState extends State<SpendingReport> {
   @override
   Widget build(BuildContext context) {
     final actual = widget.data, month = widget.month;
-    final d = purchasesMode
-        ? LedgerSnapshot(
-            accounts: actual.accounts,
-            categories: actual.categories,
-            entries: actual.recognizedSpending,
-            budgets: actual.budgets,
-          )
-        : actual;
+    final d = reportSnapshot(actual, basis);
     final now = DateTime.now();
     final filters = [
       reportAll,
@@ -170,7 +242,7 @@ class _SpendingReportState extends State<SpendingReport> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              purchasesMode ? 'Evolução das compras' : 'Evolução das saídas',
+              basis.heading,
               style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 5),
@@ -252,7 +324,7 @@ class _SpendingReportState extends State<SpendingReport> {
               ),
             const SizedBox(height: 7),
             const Text(
-              'Meses sem saídas registradas aparecem em zero. Meses futuros sem registros não são projetados.',
+              'Meses passados sem registros aparecem em zero. Meses futuros sem registros não são projetados.',
               style: TextStyle(color: _reportMuted, fontSize: 12),
             ),
             if (filter == reportWithoutOwnTransfers) ...[
@@ -380,7 +452,7 @@ class _SpendingReportState extends State<SpendingReport> {
               ),
               const SizedBox(height: 4),
               const Text(
-                'As demais saídas incluem Pix e faturas; não são necessariamente consumo.',
+                'As demais saídas podem incluir transferências e outras movimentações; não são necessariamente consumo.',
                 style: TextStyle(color: _reportMuted, fontSize: 12),
               ),
             ],
@@ -533,15 +605,40 @@ class _SpendingReportState extends State<SpendingReport> {
         Card(child: yearSelector),
         const SizedBox(height: 8),
         Card(
-          child: SwitchListTile(
-            title: const Text('Compras identificadas (crédito e débito)'),
-            subtitle: Text(
-              purchasesMode
-                  ? 'Pela data da compra. Exclui o pagamento vinculado da fatura e os lançamentos antigos sem forma identificada.'
-                  : 'Fluxo de caixa: mostra as saídas efetivas da conta, incluindo pagamento de fatura.',
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DropdownButtonFormField<ReportBasis>(
+                  key: ValueKey('report-basis-${basis.name}'),
+                  initialValue: basis,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Tipo de movimentação',
+                  ),
+                  items: [
+                    for (final b in ReportBasis.values)
+                      DropdownMenuItem(
+                        value: b,
+                        child: Text(
+                          b.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => basis = value);
+                  },
+                ),
+                const SizedBox(height: 9),
+                Text(
+                  basis.explanation,
+                  style: const TextStyle(color: _reportMuted, fontSize: 12),
+                ),
+              ],
             ),
-            value: purchasesMode,
-            onChanged: (v) => setState(() => purchasesMode = v),
           ),
         ),
         const SizedBox(height: 14),
@@ -601,9 +698,8 @@ class _TrendPainter extends CustomPainter {
       final y = top + height * i / 3;
       canvas.drawLine(Offset(left, y), Offset(size.width - right, y), grid);
       label(
-        NumberFormat.compact(
-          locale: 'pt_BR',
-        ).format(maxVal * (1 - i / 3) / 100),
+        NumberFormat.compact(locale: 'pt_BR')
+            .format(maxVal * (1 - i / 3) / 100),
         left - 6,
         y - 6,
         rightAlign: true,

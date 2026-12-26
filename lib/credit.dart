@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
+
 import 'models.dart';
 
 const _green = Color(0xff7be7bf);
@@ -148,7 +149,7 @@ class _CreditScreenState extends State<CreditScreen> {
             ),
             Expanded(
               child: Text(
-                DateFormat('MMMM de yyyy', 'pt_BR').format(month),
+                DateFormat("MMMM 'de' yyyy", 'pt_BR').format(month),
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
@@ -684,9 +685,8 @@ class _CreditPaymentDialogState extends State<CreditPaymentDialog> {
     super.initState();
     account = widget.data.accounts.first.id;
     amount = TextEditingController(
-      text: centsToDb(
-        widget.data.remainingFor(widget.purchase),
-      ).replaceAll('.', ','),
+      text: centsToDb(widget.data.remainingFor(widget.purchase))
+          .replaceAll('.', ','),
     );
   }
 

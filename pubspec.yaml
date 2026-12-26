@@ -1,7 +1,7 @@
 name: finnora
 description: Controle financeiro pessoal, simples e seguro.
 publish_to: 'none'
-version: 0.6.0+6
+version: 0.6.1+7
 environment:
   sdk: '>=3.9.0 <4.0.0'
 dependencies:
