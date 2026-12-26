@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'models.dart';
+import 'credit.dart';
 import 'offline_repository.dart';
 import 'repository.dart';
 import 'secure_auth_storage.dart';
@@ -38,7 +39,8 @@ Future<void> main() async {
       );
       client = Supabase.instance.client;
     } catch (_) {
-      setupError = 'Não foi possível inicializar a conexão. Você ainda pode explorar a demonstração.';
+      setupError =
+          'Não foi possível inicializar a conexão. Você ainda pode explorar a demonstração.';
     }
   }
   runApp(FinnoraApp(client: client, setupError: setupError));
@@ -263,7 +265,8 @@ class _AuthScreenState extends State<AuthScreen> {
         if (result.session == null && mounted) {
           setState(() {
             signup = false;
-            message = 'Cadastro enviado. Confirme seu e-mail e depois entre com a sua senha.';
+            message =
+                'Cadastro enviado. Confirme seu e-mail e depois entre com a sua senha.';
             password.clear();
           });
         }
@@ -373,7 +376,9 @@ class _AuthScreenState extends State<AuthScreen> {
                           if (widget.client == null || message != null) ...[
                             const SizedBox(height: 14),
                             Text(
-                              message ?? widget.setupError ?? 'Configure o Supabase para entrar. A demonstração funciona sem conta.',
+                              message ??
+                                  widget.setupError ??
+                                  'Configure o Supabase para entrar. A demonstração funciona sem conta.',
                               style: const TextStyle(color: muted),
                             ),
                           ],
@@ -456,6 +461,7 @@ class _LedgerScreenState extends State<LedgerScreen>
   int page = 0;
   DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
   EntryKind? filter;
+  PaymentMethod? methodFilter;
   String? accountFilter, categoryFilter;
   final searchController = TextEditingController();
   bool oldestFirst = false;
@@ -651,6 +657,74 @@ class _LedgerScreenState extends State<LedgerScreen>
     if (result != null) await _change(() => widget.repo.saveEntry(result));
   }
 
+  Future<void> _creditPurchase([CreditPurchase? existing]) async {
+    final d = data;
+    if (d == null) return;
+    final result = await showDialog<List<CreditPurchase>>(
+      context: context,
+      builder: (_) => CreditPurchaseDialog(data: d, existing: existing),
+    );
+    if (result != null) {
+      await _change(() => widget.repo.saveCreditPurchases(result));
+      if (mounted && result.isNotEmpty) {
+        setState(() {
+          final due = result.first.dueOn;
+          month = DateTime(due.year, due.month);
+          page = 5;
+        });
+      }
+    }
+  }
+
+  Future<void> _creditPayment(CreditPurchase purchase) async {
+    final d = data;
+    if (d == null) return;
+    if (d.accounts.isEmpty) {
+      await _account();
+      return;
+    }
+    final result = await showDialog<LedgerEntry>(
+      context: context,
+      builder: (_) => CreditPaymentDialog(data: d, purchase: purchase),
+    );
+    if (result != null) await _change(() => widget.repo.saveEntry(result));
+  }
+
+  Future<void> _deleteCreditPurchase(CreditPurchase purchase) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Excluir compra?'),
+        content: Text(purchase.title),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Excluir'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await _change(() => widget.repo.deleteCreditPurchase(purchase.id));
+    }
+  }
+
+  Widget _creditSummary(LedgerSnapshot d) => Card(
+    child: ListTile(
+      leading: const Icon(Icons.credit_card, color: mint),
+      title: const Text('Cartões e faturas'),
+      subtitle: Text(
+        'Pendente: ${money(d.creditOutstanding)} • após quitar: ${money(d.balanceAfterCredit)}',
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _selectPage(5),
+    ),
+  );
+
   Future<void> _delete(LedgerEntry e) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -683,6 +757,7 @@ class _LedgerScreenState extends State<LedgerScreen>
     'Contas',
     'Orçamento',
     'Relatórios',
+    'Cartões',
   ];
   static const _navIcons = [
     Icons.dashboard_outlined,
@@ -690,6 +765,7 @@ class _LedgerScreenState extends State<LedgerScreen>
     Icons.wallet_outlined,
     Icons.flag_outlined,
     Icons.show_chart,
+    Icons.credit_card_outlined,
   ];
   static const _navSelected = [
     Icons.dashboard,
@@ -697,6 +773,7 @@ class _LedgerScreenState extends State<LedgerScreen>
     Icons.wallet,
     Icons.flag,
     Icons.analytics_outlined,
+    Icons.credit_card,
   ];
   void _selectPage(int value) => setState(() => page = value);
 
@@ -745,6 +822,18 @@ class _LedgerScreenState extends State<LedgerScreen>
                           if (page == 1) ..._history(d),
                           if (page == 2) ..._accounts(d),
                           if (page == 3) ..._budgets(d),
+                          if (page == 5)
+                            CreditScreen(
+                              data: d,
+                              month: month,
+                              onMonth: (value) => setState(() => month = value),
+                              onCreate: () => _creditPurchase(),
+                              onEdit: _creditPurchase,
+                              onPay: _creditPayment,
+                              onDelete: _deleteCreditPurchase,
+                              isPending: (id) =>
+                                  offline?.isPending(id) ?? false,
+                            ),
                           if (page == 4)
                             SpendingReport(
                               data: d,
@@ -798,11 +887,11 @@ class _LedgerScreenState extends State<LedgerScreen>
           : NavigationBar(
               backgroundColor: panel,
               indicatorColor: const Color(0xff25465a),
-              selectedIndex: page,
+              selectedIndex: page == 5 ? 2 : page,
               labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
               onDestinationSelected: _selectPage,
               destinations: [
-                for (var i = 0; i < _navLabels.length; i++)
+                for (var i = 0; i < 5; i++)
                   NavigationDestination(
                     icon: Icon(_navIcons[i]),
                     selectedIcon: Icon(_navSelected[i]),
@@ -810,14 +899,18 @@ class _LedgerScreenState extends State<LedgerScreen>
                   ),
               ],
             ),
-      floatingActionButton: wide
+      floatingActionButton: wide || page == 5
           ? null
           : FloatingActionButton.extended(
               backgroundColor: mint,
               foregroundColor: bg,
-              onPressed: d == null ? null : () => _entry(),
+              onPressed: d == null
+                  ? null
+                  : page == 5
+                  ? () => _creditPurchase()
+                  : () => _entry(),
               icon: const Icon(Icons.add),
-              label: const Text('Novo lançamento'),
+              label: Text(page == 5 ? 'Compra no crédito' : 'Novo lançamento'),
             ),
       body: wide
           ? Row(
@@ -1207,6 +1300,7 @@ class _LedgerScreenState extends State<LedgerScreen>
   void _openExpenseCategory(String? category) => setState(() {
     page = 1;
     filter = EntryKind.expense;
+    methodFilter = null;
     categoryFilter = category;
     accountFilter = null;
     searchController.clear();
@@ -1287,6 +1381,7 @@ class _LedgerScreenState extends State<LedgerScreen>
           () => setState(() {
             page = 1;
             filter = null;
+            methodFilter = null;
             accountFilter = null;
             categoryFilter = null;
             searchController.clear();
@@ -1357,6 +1452,8 @@ class _LedgerScreenState extends State<LedgerScreen>
               children: [
                 balanceCard,
                 const SizedBox(height: 12),
+                _creditSummary(d),
+                const SizedBox(height: 12),
                 _monthSelector(),
                 const SizedBox(height: 8),
                 metrics,
@@ -1392,6 +1489,7 @@ class _LedgerScreenState extends State<LedgerScreen>
               ),
               const SizedBox(height: 14),
               monthlyNet,
+              _creditSummary(d),
               const SizedBox(height: 16),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1497,15 +1595,20 @@ class _LedgerScreenState extends State<LedgerScreen>
             d.categories.any((c) => c.id == categoryFilter)
         ? categoryFilter
         : null;
-    final list = filterEntries(
-      d,
-      month,
-      kind: filter,
-      account: account,
-      category: category,
-      query: searchController.text,
-      oldestFirst: oldestFirst,
-    );
+    final list =
+        filterEntries(
+              d,
+              month,
+              kind: filter,
+              account: account,
+              category: category,
+              query: searchController.text,
+              oldestFirst: oldestFirst,
+            )
+            .where(
+              (e) => methodFilter == null || e.paymentMethod == methodFilter,
+            )
+            .toList();
     final total = list.fold<int>(0, (sum, e) => sum + e.signedCents);
     return [
       const Text(
@@ -1556,6 +1659,24 @@ class _LedgerScreenState extends State<LedgerScreen>
             ),
           ),
         ],
+      ),
+      const SizedBox(height: 12),
+      DropdownButtonFormField<String>(
+        key: ValueKey('method-${methodFilter?.name ?? ""}'),
+        isExpanded: true,
+        initialValue: methodFilter?.name ?? '',
+        decoration: const InputDecoration(labelText: 'Forma de pagamento'),
+        items: [
+          const DropdownMenuItem(value: '', child: Text('Todas as formas')),
+          for (final m in PaymentMethod.values)
+            DropdownMenuItem(value: m.name, child: Text(m.label)),
+        ],
+        onChanged: (v) => setState(() {
+          methodFilter = v == null || v.isEmpty
+              ? null
+              : PaymentMethod.values.byName(v);
+          visibleCount = 50;
+        }),
       ),
       const SizedBox(height: 12),
       DropdownButtonFormField<String>(
@@ -1697,7 +1818,7 @@ class _LedgerScreenState extends State<LedgerScreen>
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
           subtitle: Text(
-            '${d.categoryName(e.categoryId)} • ${d.accountName(e.accountId)}\n${shortDate(e.date)}',
+            '${d.categoryName(e.categoryId)} • ${d.accountName(e.accountId)}\n${shortDate(e.date)} • ${e.paymentMethod.label}',
             style: const TextStyle(color: muted, fontSize: 12),
           ),
           isThreeLine: true,
@@ -1761,6 +1882,8 @@ class _LedgerScreenState extends State<LedgerScreen>
       'Toque em uma conta ou categoria para editar.',
       style: TextStyle(color: muted),
     ),
+    const SizedBox(height: 12),
+    _creditSummary(d),
     if (widget.onChangePassword != null) ...[
       const SizedBox(height: 12),
       Card(
@@ -1902,7 +2025,8 @@ class _PasswordDialogState extends State<PasswordDialog> {
       if (mounted) {
         setState(() {
           busy = false;
-          error = 'Não foi possível alterar a senha. Confira sua conexão e entre novamente se necessário.';
+          error =
+              'Não foi possível alterar a senha. Confira sua conexão e entre novamente se necessário.';
         });
       }
     }
@@ -2069,6 +2193,7 @@ class _EntryDialogState extends State<EntryDialog> {
   late String account;
   String? category;
   late EntryKind kind;
+  late PaymentMethod method;
   late DateTime date;
   @override
   void initState() {
@@ -2081,6 +2206,7 @@ class _EntryDialogState extends State<EntryDialog> {
     account = e?.accountId ?? widget.snapshot.accounts.first.id;
     category = e?.categoryId;
     kind = e?.kind ?? EntryKind.expense;
+    method = e?.paymentMethod ?? PaymentMethod.unknown;
     date = e?.date ?? DateTime.now();
   }
 
@@ -2120,7 +2246,9 @@ class _EntryDialogState extends State<EntryDialog> {
                   ),
                 ],
                 selected: {kind},
-                onSelectionChanged: (s) => setState(() => kind = s.first),
+                onSelectionChanged: widget.existing?.creditPurchaseId != null
+                    ? null
+                    : (s) => setState(() => kind = s.first),
               ),
               const SizedBox(height: 18),
               TextFormField(
@@ -2197,6 +2325,26 @@ class _EntryDialogState extends State<EntryDialog> {
                 ),
               ),
               const SizedBox(height: 12),
+              if (widget.existing?.creditPurchaseId != null)
+                const Text('Pagamento vinculado a uma compra de crédito.')
+              else
+                DropdownButtonFormField<PaymentMethod>(
+                  isExpanded: true,
+                  initialValue: method,
+                  decoration: const InputDecoration(
+                    labelText: 'Forma de pagamento',
+                  ),
+                  items: [
+                    for (final m in PaymentMethod.values.where(
+                      (m) => m != PaymentMethod.cardPayment,
+                    ))
+                      DropdownMenuItem(value: m, child: Text(m.label)),
+                  ],
+                  onChanged: (m) {
+                    if (m != null) setState(() => method = m);
+                  },
+                ),
+              const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: () async {
                   final chosen = await showDatePicker(
@@ -2231,6 +2379,8 @@ class _EntryDialogState extends State<EntryDialog> {
                 categoryId: category,
                 description: description.text.trim(),
                 kind: kind,
+                paymentMethod: method,
+                creditPurchaseId: widget.existing?.creditPurchaseId,
                 cents: parseMoney(amount.text)!,
                 date: date,
               ),

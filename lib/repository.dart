@@ -11,6 +11,8 @@ abstract interface class FinanceRepository {
   Future<void> updateCategory(FinanceCategory category);
   Future<void> saveEntry(LedgerEntry entry);
   Future<void> deleteEntry(String id);
+  Future<void> saveCreditPurchases(List<CreditPurchase> purchases);
+  Future<void> deleteCreditPurchase(String id);
   Future<void> setBudget(DateTime month, String? categoryId, int cents);
 }
 
@@ -43,6 +45,7 @@ class SupabaseFinanceRepository implements FinanceRepository {
       _all('categories'),
       _all('transactions'),
       _all('monthly_budgets'),
+      _all('credit_purchases'),
     ]);
     final accounts = all[0].map(Account.fromJson).toList()
       ..sort((a, b) => a.name.compareTo(b.name));
@@ -55,6 +58,7 @@ class SupabaseFinanceRepository implements FinanceRepository {
       categories: categories,
       entries: entries,
       budgets: all[3].map(BudgetLimit.fromJson).toList(),
+      creditPurchases: all[4].map(CreditPurchase.fromJson).toList(),
     );
   }
 
@@ -111,6 +115,31 @@ class SupabaseFinanceRepository implements FinanceRepository {
   }
 
   @override
+  Future<void> saveCreditPurchases(List<CreditPurchase> purchases) async {
+    if (purchases.isEmpty) return;
+    final owner = userId ?? client.auth.currentUser?.id;
+    if (owner == null) throw StateError('Sessão ausente.');
+    await client.from('credit_purchases').upsert([
+      for (final p in purchases)
+        {
+          'id': p.id.isEmpty ? const Uuid().v4() : p.id,
+          'user_id': owner,
+          ...p.toJson(),
+        },
+    ]);
+  }
+
+  @override
+  Future<void> deleteCreditPurchase(String id) async {
+    await client
+        .from('credit_purchases')
+        .delete()
+        .eq('id', id)
+        .select()
+        .single();
+  }
+
+  @override
   Future<void> setBudget(DateTime month, String? categoryId, int cents) async {
     final owner = userId ?? client.auth.currentUser?.id;
     if (owner == null) throw StateError('Sessão ausente.');
@@ -149,6 +178,7 @@ class DemoRepository implements FinanceRepository {
   ];
   late final List<LedgerEntry> _entries;
   late final List<BudgetLimit> _budgets;
+  final List<CreditPurchase> _creditPurchases = [];
   DemoRepository() {
     final now = DateTime.now();
     final month = DateTime(now.year, now.month);
@@ -255,6 +285,7 @@ class DemoRepository implements FinanceRepository {
     categories: List.of(_categories),
     entries: List.of(_entries)..sort((a, b) => b.date.compareTo(a.date)),
     budgets: List.of(_budgets),
+    creditPurchases: List.of(_creditPurchases),
   );
   @override
   Future<void> createAccount(String name, int openingCents) async =>
@@ -278,6 +309,7 @@ class DemoRepository implements FinanceRepository {
 
   @override
   Future<void> saveEntry(LedgerEntry e) async {
+    validateCreditAllocation(await load(), e);
     final id = e.id.isEmpty ? '${_serial++}' : e.id;
     _entries.removeWhere((item) => item.id == id);
     _entries.add(
@@ -287,10 +319,29 @@ class DemoRepository implements FinanceRepository {
         categoryId: e.categoryId,
         description: e.description,
         kind: e.kind,
+        paymentMethod: e.paymentMethod,
+        creditPurchaseId: e.creditPurchaseId,
         cents: e.cents,
         date: e.date,
       ),
     );
+  }
+
+  @override
+  Future<void> saveCreditPurchases(List<CreditPurchase> purchases) async {
+    for (final p in purchases) {
+      final id = p.id.isEmpty ? '${_serial++}' : p.id;
+      _creditPurchases.removeWhere((v) => v.id == id);
+      _creditPurchases.add(CreditPurchase.fromJson({'id': id, ...p.toJson()}));
+    }
+  }
+
+  @override
+  Future<void> deleteCreditPurchase(String id) async {
+    if (_entries.any((e) => e.creditPurchaseId == id)) {
+      throw StateError('Compra possui pagamentos.');
+    }
+    _creditPurchases.removeWhere((p) => p.id == id);
   }
 
   @override

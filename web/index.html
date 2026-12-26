@@ -53,6 +53,60 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
-  <script src="flutter_bootstrap.js" async></script>
+  <script src="flutter_bootstrap.js?v=__FINNORA_BUILD__" async></script>
+  <script>
+  (() => {
+    const build = '__FINNORA_BUILD__';
+    let registration;
+    let updateShown = false;
+    let checking = false;
+    const showUpdate = (newVersion) => {
+      if (updateShown) return;
+      updateShown = true;
+      const button = document.createElement('button');
+      button.textContent = 'Atualização disponível • Abrir nova versão';
+      button.setAttribute('aria-label', 'Atualizar Finnora para ' + newVersion);
+      Object.assign(button.style, {
+        position:'fixed', top:'8px', left:'50%', transform:'translateX(-50%)',
+        zIndex:'100000', background:'#7be7bf', color:'#0e1726', border:'0',
+        borderRadius:'12px', padding:'10px 15px', boxShadow:'0 2px 9px #0008',
+        font:'600 13px system-ui', maxWidth:'92vw', cursor:'pointer'
+      });
+      button.addEventListener('click', async () => {
+        if (!confirm('Salve qualquer edição aberta antes de atualizar. Seus dados e lançamentos salvos serão mantidos. Atualizar agora?')) return;
+        button.disabled=true;
+        const reload=()=>{const url=new URL(location.href);url.searchParams.set('v',newVersion);location.replace(url.href);};
+        try {
+          await registration?.update();
+          if (registration?.waiting) {
+            navigator.serviceWorker.addEventListener('controllerchange',reload,{once:true});
+            registration.waiting.postMessage({type:'FINNORA_ACTIVATE'});
+            setTimeout(reload,1500);
+          } else reload();
+        } catch (_) { reload(); }
+      });
+      document.body.appendChild(button);
+    };
+    const check = async () => {
+      if (checking || updateShown || !navigator.onLine) return;
+      checking = true;
+      try {
+        const response = await fetch('version.json',{cache:'no-store'});
+        if (!response.ok) return;
+        const v = await response.json();
+        const current = String(v.version)+'+'+String(v.build_number);
+        if (current !== build && v.version && v.build_number != null) showUpdate(current);
+      } catch (_) {} finally { checking=false; }
+    };
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('finnora-sw.js?v='+encodeURIComponent(build),{updateViaCache:'none'})
+        .then(r=>{registration=r;}).catch(()=>{});
+    }
+    window.addEventListener('online',check);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)check();});
+    setInterval(check,60000);
+    check();
+  })();
+  </script>
 </body>
 </html>

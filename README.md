@@ -70,3 +70,12 @@ e transferências próprias usa explicitamente os nomes das categorias
 Investimentos e reservas e Transferências próprias, sem modificar nenhum
 lançamento. Pix e faturas podem incluir outros fluxos, não somente consumo.
 A análise consulta o mesmo snapshot local protegido usado pelo dashboard.
+
+### v0.6 — Cartões, faturas e formas de pagamento
+
+- Dentro de **Visão geral → Cartões e faturas** ou **Contas**, registre uma compra de crédito (à vista ou parcelada). O vencimento é informado para cada compra/parcela; o nome do cartão é apenas um rótulo, não são necessários número ou CVV.
+- A compra não altera o caixa. **Registrar pagamento** permite baixa parcial ou total para uma compra, escolhendo a conta de origem. Use **Já saiu da minha conta** para associar uma saída existente de valor integral e não duplicar o saldo. Um pagamento bancário maior que uma única parcela deve ser distribuído de modo explícito entre as compras.
+- A tela mostra saldo atual, total pendente, saldo projetado após quitar todas as pendências e vencimentos por mês, cartão e categoria. A projeção não prevê receitas ou outros gastos.
+- Relatórios alternam entre fluxo de caixa (inclui pagamentos) e compras identificadas (inclui as compras a crédito pela data da compra e exclui pagamentos de fatura vinculados e registros antigos de forma não identificada). Os registros históricos não são reclassificados automaticamente.
+- Migração SQL aditiva em `supabase/migrations/20261226104500_credit_purchases.sql`; teste de isolamento, duplicidade e baixa em `supabase/tests/credit_purchases.sql` (dados sintéticos, rollback).
+- A compilação web usa arquivos com hash de conteúdo, recursos locais de renderização e cache de shell separado. Avisos de atualização permitem salvar edições antes de atualizar e nunca apagam o armazenamento de lançamentos. Testes JS: `node --test scripts/tests/web-cache.test.cjs`.

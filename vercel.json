@@ -30,7 +30,7 @@
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "no-cache, must-revalidate"
+          "value": "no-store, must-revalidate"
         }
       ]
     },
@@ -39,7 +39,7 @@
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "no-cache, must-revalidate"
+          "value": "no-store, must-revalidate"
         }
       ]
     },
@@ -48,7 +48,7 @@
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "no-cache, must-revalidate"
+          "value": "no-store, must-revalidate"
         }
       ]
     },
@@ -57,7 +57,7 @@
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "no-cache, must-revalidate"
+          "value": "no-store, must-revalidate"
         }
       ]
     },
@@ -75,7 +75,25 @@
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "no-cache, must-revalidate"
+          "value": "no-store, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/finnora-sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/precache_manifest.json",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, must-revalidate"
         }
       ]
     }

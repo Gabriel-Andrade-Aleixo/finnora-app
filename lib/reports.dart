@@ -86,8 +86,13 @@ class SpendingReport extends StatefulWidget {
 class _SpendingReportState extends State<SpendingReport> {
   String selected = reportAll;
   bool showMonthly = false;
+  bool purchasesMode = false;
   String _label(String value) {
-    if (value == reportAll) return 'Todas as saídas';
+    if (value == reportAll) {
+      return purchasesMode
+          ? 'Todas as compras identificadas'
+          : 'Todas as saídas';
+    }
     if (value == reportWithoutOwnTransfers) {
       return 'Sem aplicações e transferências próprias';
     }
@@ -97,7 +102,15 @@ class _SpendingReportState extends State<SpendingReport> {
 
   @override
   Widget build(BuildContext context) {
-    final d = widget.data, month = widget.month;
+    final actual = widget.data, month = widget.month;
+    final d = purchasesMode
+        ? LedgerSnapshot(
+            accounts: actual.accounts,
+            categories: actual.categories,
+            entries: actual.recognizedSpending,
+            budgets: actual.budgets,
+          )
+        : actual;
     final now = DateTime.now();
     final filters = [
       reportAll,
@@ -156,8 +169,8 @@ class _SpendingReportState extends State<SpendingReport> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'Evolução das saídas',
+            Text(
+              purchasesMode ? 'Evolução das compras' : 'Evolução das saídas',
               style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 5),
@@ -333,8 +346,10 @@ class _SpendingReportState extends State<SpendingReport> {
               },
             ),
             const SizedBox(height: 16),
-            const Text(
-              'Total de saídas do mês',
+            Text(
+              purchasesMode
+                  ? 'Total identificado no mês'
+                  : 'Total de saídas do mês',
               style: TextStyle(color: _reportMuted, fontSize: 12),
             ),
             const SizedBox(height: 4),
@@ -380,14 +395,52 @@ class _SpendingReportState extends State<SpendingReport> {
               )
             else ...[
               Text(
-                '${totals.length} categorias • toque para abrir o extrato',
+                '${totals.length} categorias • toque para ver os lançamentos',
                 style: const TextStyle(color: _reportMuted, fontSize: 12),
               ),
               const SizedBox(height: 6),
               for (var i = 0; i < totals.length; i++)
                 InkWell(
                   borderRadius: BorderRadius.circular(9),
-                  onTap: () => widget.onCategory(totals[i].filter),
+                  onTap: () {
+                    if (!purchasesMode) {
+                      widget.onCategory(totals[i].filter);
+                      return;
+                    }
+                    final category = totals[i].filter;
+                    final rows = d
+                        .monthEntries(month)
+                        .where(
+                          (e) => matchesReport(d, e, category ?? reportAll),
+                        )
+                        .toList();
+                    showDialog<void>(
+                      context: context,
+                      builder: (c) => AlertDialog(
+                        title: Text(totals[i].label),
+                        content: SizedBox(
+                          width: 440,
+                          child: ListView(
+                            shrinkWrap: true,
+                            children: [
+                              for (final e in rows)
+                                ListTile(
+                                  title: Text(e.description),
+                                  subtitle: Text(shortDate(e.date)),
+                                  trailing: Text(money(e.cents)),
+                                ),
+                            ],
+                          ),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(c),
+                            child: const Text('Fechar'),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 11),
                     child: Column(
@@ -478,6 +531,19 @@ class _SpendingReportState extends State<SpendingReport> {
         ),
         const SizedBox(height: 14),
         Card(child: yearSelector),
+        const SizedBox(height: 8),
+        Card(
+          child: SwitchListTile(
+            title: const Text('Compras identificadas (crédito e débito)'),
+            subtitle: Text(
+              purchasesMode
+                  ? 'Pela data da compra. Exclui o pagamento vinculado da fatura e os lançamentos antigos sem forma identificada.'
+                  : 'Fluxo de caixa: mostra as saídas efetivas da conta, incluindo pagamento de fatura.',
+            ),
+            value: purchasesMode,
+            onChanged: (v) => setState(() => purchasesMode = v),
+          ),
+        ),
         const SizedBox(height: 14),
         LayoutBuilder(
           builder: (context, constraints) {

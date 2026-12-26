@@ -108,6 +108,7 @@ class OfflineState {
     'categories': [],
     'transactions': [],
     'monthly_budgets': [],
+    'credit_purchases': [],
   }, []);
   factory OfflineState.fromJson(String data) {
     final map = jsonDecode(data) as Map<String, dynamic>;
@@ -119,6 +120,7 @@ class OfflineState {
     );
     // Migrate v0.1/v0.2 encrypted snapshots without discarding queued edits.
     rows.putIfAbsent('monthly_budgets', () => []);
+    rows.putIfAbsent('credit_purchases', () => []);
     return OfflineState(
       rows,
       (map['outbox'] as List)
@@ -140,6 +142,9 @@ class OfflineState {
     entries: rows['transactions']!.map(LedgerEntry.fromJson).toList()
       ..sort((a, b) => b.date.compareTo(a.date)),
     budgets: (rows['monthly_budgets'] ?? []).map(BudgetLimit.fromJson).toList(),
+    creditPurchases: (rows['credit_purchases'] ?? [])
+        .map(CreditPurchase.fromJson)
+        .toList(),
   );
   OfflineState applyLocal(OutboxChange op) {
     final copy = rows.map(
@@ -172,6 +177,9 @@ class OfflineState {
         .map((c) => {'id': c.id, 'name': c.name})
         .toList(),
     'transactions': s.entries.map((e) => {'id': e.id, ...e.toJson()}).toList(),
+    'credit_purchases': s.creditPurchases
+        .map((p) => {'id': p.id, ...p.toJson()})
+        .toList(),
     'monthly_budgets': s.budgets
         .map((b) => {'id': b.id, ...b.toJson()})
         .toList(),
@@ -249,16 +257,53 @@ class OfflineFinanceRepository implements FinanceRepository {
   Future<void> updateCategory(FinanceCategory c) =>
       _enqueue(OutboxChange('categories', c.id, {'name': c.name}));
   @override
-  Future<void> saveEntry(LedgerEntry entry) => _enqueue(
-    OutboxChange(
-      'transactions',
-      entry.id.isEmpty ? const Uuid().v4() : entry.id,
-      entry.toJson(),
-    ),
-  );
+  Future<void> saveEntry(LedgerEntry entry) => _serialize(() async {
+    await _initialize();
+    validateCreditAllocation(snapshot, entry);
+    await _persist(
+      _state.applyLocal(
+        OutboxChange(
+          'transactions',
+          entry.id.isEmpty ? const Uuid().v4() : entry.id,
+          entry.toJson(),
+        ),
+      ),
+    );
+  });
   @override
   Future<void> deleteEntry(String id) =>
       _enqueue(OutboxChange('transactions', id, {}, remove: true));
+  @override
+  Future<void> saveCreditPurchases(List<CreditPurchase> purchases) =>
+      _serialize(() async {
+        await _initialize();
+        var next = _state;
+        for (final p in purchases) {
+          final id = p.id.isEmpty ? const Uuid().v4() : p.id;
+          final paid = snapshot.entries
+              .where((e) => e.creditPurchaseId == id)
+              .fold<int>(0, (v, e) => v + e.cents);
+          if (p.cents <= 0 ||
+              p.paidBeforeCents < 0 ||
+              p.paidBeforeCents + paid > p.cents) {
+            throw StateError('Valor da compra inválido.');
+          }
+          next = next.applyLocal(
+            OutboxChange('credit_purchases', id, p.toJson()),
+          );
+        }
+        await _persist(next);
+      });
+  @override
+  Future<void> deleteCreditPurchase(String id) => _serialize(() async {
+    await _initialize();
+    if (snapshot.entries.any((e) => e.creditPurchaseId == id)) {
+      throw StateError('Compra possui pagamentos.');
+    }
+    await _persist(
+      _state.applyLocal(OutboxChange('credit_purchases', id, {}, remove: true)),
+    );
+  });
   @override
   Future<void> setBudget(DateTime month, String? categoryId, int cents) {
     if (cents < 0) throw ArgumentError('Orçamento negativo.');

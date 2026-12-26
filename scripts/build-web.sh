@@ -14,4 +14,8 @@ fi
 APP_VERSION="$(awk '/^version:/{print $2;exit}' pubspec.yaml | cut -d+ -f1)"
 : "${APP_VERSION:?Versao ausente no pubspec.yaml}"
 flutter pub get --enforce-lockfile
-flutter build web --release --dart-define="APP_VERSION=$APP_VERSION" --dart-define="SUPABASE_URL=$SUPABASE_URL" --dart-define="SUPABASE_PUBLISHABLE_KEY=$SUPABASE_PUBLISHABLE_KEY"
+flutter build web --release --no-web-resources-cdn --web-content-hash --dart-define="APP_VERSION=$APP_VERSION" --dart-define="SUPABASE_URL=$SUPABASE_URL" --dart-define="SUPABASE_PUBLISHABLE_KEY=$SUPABASE_PUBLISHABLE_KEY"
+
+# Use the release identifier in the bootstrap request and cache namespace.
+FULL_VERSION="$(awk '/^version:/{print $2;exit}' pubspec.yaml)"
+sed -i "s/__FINNORA_BUILD__/$FULL_VERSION/g" build/web/index.html build/web/finnora-sw.js
