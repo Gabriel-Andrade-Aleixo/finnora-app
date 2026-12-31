@@ -196,7 +196,11 @@ void main() {
       await tester.ensureVisible(find.text('Explorar demonstração'));
       await tester.tap(find.text('Explorar demonstração'));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Cartões e faturas').first);
+      await Scrollable.ensureVisible(
+        tester.element(find.text('Cartões e faturas').first),
+        alignment: 0.35,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Cartões e faturas').first);
       await tester.pumpAndSettle();
       expect(find.byType(CreditScreen), findsOneWidget);

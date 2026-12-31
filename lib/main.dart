@@ -1357,6 +1357,59 @@ class _LedgerScreenState extends State<LedgerScreen>
             '${d.accounts.length} conta(s) • inclui saldos iniciais',
             style: const TextStyle(color: muted, fontSize: 12),
           ),
+          if (d.accounts.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            const Divider(height: 1, color: Color(0xff426a6b)),
+            const SizedBox(height: 12),
+            const Text(
+              'Saldo por conta',
+              style: TextStyle(
+                color: Color(0xffd0f6eb),
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 3),
+            for (final account in d.accounts)
+              Padding(
+                key: ValueKey('dashboard-account-${account.id}'),
+                padding: const EdgeInsets.only(top: 9),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.account_balance_outlined,
+                      color: muted,
+                      size: 16,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        account.name,
+                        style: const TextStyle(fontSize: 14),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          money(d.accountBalance(account)),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 16,
+                            color: d.accountBalance(account) < 0
+                                ? negative
+                                : const Color(0xffd0f6eb),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
         ],
       ),
     );

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:finnora/main.dart';
 import 'package:finnora/models.dart';
+import 'package:finnora/repository.dart';
 import 'package:finnora/spending_chart.dart';
 
 void main() {
@@ -74,6 +75,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(SpendingChart), findsOneWidget);
       expect(find.text('Resultado do mês'), findsOneWidget);
+      expect(find.text('Saldo por conta'), findsOneWidget);
+      final demoSnapshot = await DemoRepository().load();
+      expect(find.text(money(demoSnapshot.balance)), findsOneWidget);
+      for (final account in demoSnapshot.accounts) {
+        final row = find.byKey(ValueKey('dashboard-account-${account.id}'));
+        expect(row, findsOneWidget);
+        expect(
+          find.descendant(of: row, matching: find.text(account.name)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: row,
+            matching: find.text(money(demoSnapshot.accountBalance(account))),
+          ),
+          findsOneWidget,
+        );
+      }
       expect(
         find.byType(NavigationBar),
         size.width < 900 ? findsOneWidget : findsNothing,

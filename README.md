@@ -83,3 +83,10 @@ A análise consulta o mesmo snapshot local protegido usado pelo dashboard.
 ### v0.6.1 — Relatórios por tipo de movimentação
 
 Em **Relatórios → Tipo de movimentação**, selecione saídas da conta, compras e saídas identificadas, somente crédito, somente débito, somente Pix ou forma não informada. O filtro vale para a evolução anual, os totais e todas as categorias do mês. Compras de crédito são reconhecidas pela data da compra; pagamentos de fatura vinculados não entram novamente nessa visão. A opção "forma não informada" permite localizar movimentações históricas ainda não classificadas, sem alterar o extrato.
+
+### v0.6.2 — Saldos por conta na visão geral
+
+O cartão **Saldo total** exibe o detalhamento de cada conta, considerando seu
+saldo inicial e todas as movimentações (inclusive as salvas localmente).
+O total e o detalhamento usam o mesmo snapshot, independentemente do mês
+selecionado para as entradas e saídas.
