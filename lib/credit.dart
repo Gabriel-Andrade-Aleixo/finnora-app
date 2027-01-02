@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 import 'models.dart';
+import 'credit_allocation.dart';
 
 const _green = Color(0xff7be7bf);
 const _muted = Color(0xffa6b6c8);
@@ -32,6 +33,7 @@ class CreditScreen extends StatefulWidget {
 class _CreditScreenState extends State<CreditScreen> {
   bool allMonths = false, showPaid = true;
   String? card;
+  String merchantQuery = '';
   @override
   Widget build(BuildContext context) {
     final d = widget.data, month = widget.month;
@@ -70,7 +72,10 @@ class _CreditScreenState extends State<CreditScreen> {
         .fold<int>(0, (s, e) => s + e.cents);
     final groups = <String?, List<CreditPurchase>>{};
     for (final p in relevant) {
-      if (showPaid || d.remainingFor(p) > 0) {
+      if ((showPaid || d.remainingFor(p) > 0) &&
+          normalizeSearch(
+            p.description,
+          ).contains(normalizeSearch(merchantQuery))) {
         (groups[p.categoryId] ??= []).add(p);
       }
     }
@@ -278,6 +283,21 @@ class _CreditScreenState extends State<CreditScreen> {
           'Por categoria',
           style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
         ),
+        TextField(
+          decoration: const InputDecoration(
+            labelText: 'Filtrar por estabelecimento',
+            prefixIcon: Icon(Icons.search),
+          ),
+          onChanged: (value) => setState(() => merchantQuery = value),
+        ),
+        if (merchantQuery.isNotEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 6),
+            child: Text(
+              'O filtro afeta a lista abaixo, não o total da fatura.',
+              style: TextStyle(color: _muted, fontSize: 12),
+            ),
+          ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Mostrar compras quitadas'),
@@ -306,6 +326,24 @@ class _CreditScreenState extends State<CreditScreen> {
                 'Pendente: ${money(groups[category]!.fold<int>(0, (s, p) => s + d.remainingFor(p)))}',
               ),
               children: [
+                if (groups[category]!
+                        .where((p) => d.remainingFor(p) > 0)
+                        .length >=
+                    2)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                    child: OutlinedButton.icon(
+                      onPressed: () => showDialog<void>(
+                        context: context,
+                        builder: (_) => CreditAllocationPreviewDialog(
+                          data: d,
+                          purchases: groups[category]!,
+                        ),
+                      ),
+                      icon: const Icon(Icons.calculate_outlined),
+                      label: const Text('Simular rateio'),
+                    ),
+                  ),
                 for (final p in groups[category]!) _purchaseTile(p, d),
               ],
             ),
@@ -685,8 +723,9 @@ class _CreditPaymentDialogState extends State<CreditPaymentDialog> {
     super.initState();
     account = widget.data.accounts.first.id;
     amount = TextEditingController(
-      text: centsToDb(widget.data.remainingFor(widget.purchase))
-          .replaceAll('.', ','),
+      text: centsToDb(
+        widget.data.remainingFor(widget.purchase),
+      ).replaceAll('.', ','),
     );
   }
 
@@ -850,6 +889,238 @@ class _CreditPaymentDialogState extends State<CreditPaymentDialog> {
             );
           },
           child: const Text('Confirmar baixa'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Read-only, explicit allocation preview. Existing cash transactions are
+/// selected only for their reference value; no save callback or write exists.
+class CreditAllocationPreviewDialog extends StatefulWidget {
+  final LedgerSnapshot data;
+  final List<CreditPurchase> purchases;
+  const CreditAllocationPreviewDialog({
+    super.key,
+    required this.data,
+    required this.purchases,
+  });
+
+  @override
+  State<CreditAllocationPreviewDialog> createState() =>
+      _CreditAllocationPreviewDialogState();
+}
+
+class _CreditAllocationPreviewDialogState
+    extends State<CreditAllocationPreviewDialog> {
+  late final Map<String, List<CreditPurchase>> scopes;
+  late String scope;
+  final payment = TextEditingController();
+  final fields = <String, TextEditingController>{};
+  String? existing;
+  bool useExisting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    scopes = {};
+    for (final p in widget.purchases.where(
+      (p) => widget.data.remainingFor(p) > 0,
+    )) {
+      final key = '${p.cardName} • ${shortDate(p.dueOn)}';
+      (scopes[key] ??= []).add(p);
+      fields[p.id] = TextEditingController();
+    }
+    scope = scopes.keys.first;
+  }
+
+  @override
+  void dispose() {
+    payment.dispose();
+    for (final field in fields.values) {
+      field.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = widget.data;
+    final items = scopes[scope]!;
+    final candidates =
+        data.entries
+            .where(
+              (e) =>
+                  e.kind == EntryKind.expense &&
+                  e.creditPurchaseId == null &&
+                  e.paymentMethod != PaymentMethod.cardPayment,
+            )
+            .toList()
+          ..sort((a, b) => b.date.compareTo(a.date));
+    final source = useExisting
+        ? candidates.where((e) => e.id == existing).firstOrNull
+        : null;
+    final value = useExisting ? source?.cents : parseMoney(payment.text);
+    CreditAllocationPlan? plan;
+    String? error;
+    if (value != null && value > 0) {
+      try {
+        plan = previewCreditAllocation(
+          data: data,
+          purchases: items,
+          paymentCents: value,
+          amounts: {
+            for (final p in items)
+              p.id: fields[p.id]!.text.trim().isEmpty
+                  ? 0
+                  : (parseMoney(fields[p.id]!.text) ?? -1),
+          },
+        );
+      } on ArgumentError catch (e) {
+        error = e.message.toString();
+      }
+    } else if (!useExisting && payment.text.isNotEmpty) {
+      error = 'Informe um valor maior que zero.';
+    }
+    return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+      title: const Text('Simular rateio de pagamento'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Prévia apenas. Nenhuma baixa ou saída será registrada.',
+                style: TextStyle(color: _muted),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                initialValue: scope,
+                decoration: const InputDecoration(
+                  labelText: 'Cartão e vencimento',
+                ),
+                items: [
+                  for (final key in scopes.keys)
+                    DropdownMenuItem(
+                      value: key,
+                      child: Text(key, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => scope = v);
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Usar saída já registrada'),
+                subtitle: const Text(
+                  'Apenas consultar o valor, sem alterar o lançamento.',
+                ),
+                value: useExisting,
+                onChanged: (v) => setState(() => useExisting = v),
+              ),
+              if (useExisting)
+                DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  initialValue: source?.id,
+                  decoration: const InputDecoration(
+                    labelText: 'Saída de referência',
+                  ),
+                  items: [
+                    for (final e in candidates)
+                      DropdownMenuItem(
+                        value: e.id,
+                        child: Text(
+                          '${shortDate(e.date)} • ${money(e.cents)} • ${e.description}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => existing = v),
+                )
+              else
+                TextField(
+                  controller: payment,
+                  decoration: const InputDecoration(
+                    labelText: 'Valor do pagamento (R\$)',
+                  ),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+              const SizedBox(height: 12),
+              OutlinedButton(
+                onPressed: value != null && value > 0
+                    ? () => setState(() {
+                        final suggested = suggestCreditAllocation(
+                          data: data,
+                          purchases: items,
+                          paymentCents: value,
+                        );
+                        for (final p in items) {
+                          fields[p.id]!.text = centsToDb(
+                            suggested[p.id] ?? 0,
+                          ).replaceAll('.', ',');
+                        }
+                      })
+                    : null,
+                child: const Text('Sugerir pelas compras mais antigas'),
+              ),
+              const Text(
+                'Ajuste os valores de cada compra abaixo.',
+                style: TextStyle(color: _muted, fontSize: 12),
+              ),
+              for (final p in items) ...[
+                const SizedBox(height: 12),
+                Text(
+                  p.title,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  'Pendente: ${money(data.remainingFor(p))}',
+                  style: const TextStyle(color: _muted, fontSize: 12),
+                ),
+                TextField(
+                  key: ValueKey('allocation-${p.id}'),
+                  controller: fields[p.id],
+                  decoration: const InputDecoration(
+                    labelText: 'Valor para esta compra (R\$)',
+                  ),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+              ],
+              const Divider(),
+              if (error != null)
+                Text(error, style: const TextStyle(color: _red)),
+              if (plan != null) ...[
+                Text(
+                  'Total rateado: ${money(plan.allocatedCents)}',
+                  style: const TextStyle(
+                    color: _green,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text('Sem alocação: ${money(plan.unallocatedCents)}'),
+                Text(
+                  'Pendente no grupo após o rateio: ${money(items.fold<int>(0, (s, p) => s + data.remainingFor(p)) - plan.allocatedCents)}',
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Fechar prévia'),
         ),
       ],
     );

@@ -90,3 +90,7 @@ O cartão **Saldo total** exibe o detalhamento de cada conta, considerando seu
 saldo inicial e todas as movimentações (inclusive as salvas localmente).
 O total e o detalhamento usam o mesmo snapshot, independentemente do mês
 selecionado para as entradas e saídas.
+
+### v0.6.3 — Prévia de rateio por categoria
+
+Em Cartões e faturas, filtre as compras por estabelecimento sem alterar os totais da fatura. Em uma categoria com mais de uma compra pendente, **Simular rateio** permite escolher um cartão/vencimento, digitar um valor ou consultar uma saída existente, propor a distribuição pelas compras mais antigas e ajustar os valores em centavos. A prévia mostra quanto foi distribuído, quanto ainda ficou sem alocação e o saldo restante das compras. Não modifica transações nem registra baixas; a gravação múltipla atômica continua sendo um próximo passo, com migração e sincronização próprias.
